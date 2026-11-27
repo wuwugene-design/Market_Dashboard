@@ -2,8 +2,12 @@ import requests
 import akshare as ak
 import pandas as pd
 import os
+import warnings
 from datetime import datetime, timezone, timedelta
 from scipy.stats import percentileofscore
+
+# 忽略一些不影响运行的警告
+warnings.filterwarnings('ignore')
 
 # ================= 配置区 =================
 INDEX_SPOT_MAP = {
@@ -107,31 +111,25 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
-# 🌟 新增：构建热门二级行业卡片
+# 🌟 优化版：双接口获取热门板块（东财+同花顺备用）
 def build_hot_sector_card(hs300_change):
+    # 方案一：尝试东方财富（带换手率）
     try:
-        # 获取申万二级行业实时行情
-        df = ak.sw_index_second_spot()
+        df = ak.stock_board_industry_name_em()
+        df = df[['板块名称', '涨跌幅', '换手率', '总市值']].copy()
+        df.columns = ['板块', '涨跌幅', '换手率', '总市值']
         
-        # 兼容不同版本的列名，寻找需要的列
-        name_col = '指数名称' if '指数名称' in df.columns else df.columns[1]
-        change_col = '涨跌幅' if '涨跌幅' in df.columns else df.columns[3]
-        amount_col = '成交额' if '成交额' in df.columns else df.columns[6]
-        turnover_col = '换手率' if '换手率' in df.columns else df.columns[9]
-        
-        # 数据清洗转换
-        df = df[[name_col, change_col, amount_col, turnover_col]].copy()
-        df.columns = ['板块', '涨跌幅', '成交额', '换手率']
-        df['涨跌幅'] = pd.to_numeric(df['涨跌幅'], errors='coerce').fillna(0)
-        df['成交额'] = pd.to_numeric(df['成交额'], errors='coerce').fillna(0)
-        df['换手率'] = pd.to_numeric(df['换手率'], errors='coerce').fillna(0)
-        
-        # 计算相对涨幅和成交额占比
-        df['相对涨幅'] = df['涨跌幅'] - hs300_change
+        # 转换类型
+        for col in ['涨跌幅', '换手率', '总市值']:
+            df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+            
+        # 估算成交额 = 总市值 * 换手率，并算占比
+        df['成交额'] = df['总市值'] * (df['换手率'] / 100)
         total_amount = df['成交额'].sum()
         df['成交额占比'] = df['成交额'] / total_amount if total_amount > 0 else 0
+        
+        df['相对涨幅'] = df['涨跌幅'] - hs300_change
 
-        # 极值标准化打分 (0-100)
         def minmax(series):
             if series.max() == series.min(): return 50.0
             return (series - series.min()) / (series.max() - series.min() + 1e-9) * 100
@@ -139,14 +137,12 @@ def build_hot_sector_card(hs300_change):
         df['score_amount'] = minmax(df['成交额占比']) * 0.40
         df['score_turnover'] = minmax(df['换手率']) * 0.35
         df['score_change'] = minmax(df['相对涨幅']) * 0.25
-        
         df['总分'] = df['score_amount'] + df['score_turnover'] + df['score_change']
         
-        # 取前 10 名
         top10 = df.nlargest(10, '总分')
 
         html = "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'>"
-        html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门二级行业（量·换手·涨幅）</div>"
+        html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块（量·换手·涨幅）</div>"
         for _, row in top10.iterrows():
             color = "#ff3b30" if row['涨跌幅'] > 0 else ("#34c759" if row['涨跌幅'] < 0 else "#2a2a2a")
             icon = "🔺" if row['涨跌幅'] > 0 else ("🔻" if row['涨跌幅'] < 0 else "➖")
@@ -158,10 +154,40 @@ def build_hot_sector_card(hs300_change):
             )
         html += "</div>"
         return html
-    except Exception as e:
-        print(f"获取热门板块失败: {e}")
-        # 如果获取失败，返回一个友好的提示卡片，不影响其他数据
-        return "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'><div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门二级行业</div><div style='color:#999; font-size:14px;'>数据获取失败，可能被限流，请稍后再试。</div></div>"
+    except Exception:
+        # 方案二：东方财富失败，切换到同花顺（降级方案，不含换手率，仅成交额与涨幅）
+        try:
+            df = ak.stock_board_industry_summary_ths()
+            df = df[['板块', '涨跌幅', '总成交额']].copy()
+            df['涨跌幅'] = pd.to_numeric(df['涨跌幅'], errors='coerce').fillna(0)
+            df['总成交额'] = pd.to_numeric(df['总成交额'], errors='coerce').fillna(0)
+            
+            total_amount = df['总成交额'].sum()
+            df['成交额占比'] = df['总成交额'] / total_amount
+            df['相对涨幅'] = df['涨跌幅'] - hs300_change
+
+            def minmax(series):
+                if series.max() == series.min(): return 50.0
+                return (series - series.min()) / (series.max() - series.min() + 1e-9) * 100
+
+            df['总分'] = minmax(df['成交额占比']) * 0.60 + minmax(df['相对涨幅']) * 0.40
+            top10 = df.nlargest(10, '总分')
+
+            html = "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'>"
+            html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块（量·涨幅）</div>"
+            for _, row in top10.iterrows():
+                color = "#ff3b30" if row['涨跌幅'] > 0 else ("#34c759" if row['涨跌幅'] < 0 else "#2a2a2a")
+                icon = "🔺" if row['涨跌幅'] > 0 else ("🔻" if row['涨跌幅'] < 0 else "➖")
+                html += (
+                    f"<div style='font-size:14px; line-height:1.8; padding:6px 0; border-bottom:1px dashed #f2f2f7; color:#2a2a2a;'>"
+                    f"<b>{row['板块']}</b>　热度 <b>{row['总分']:.0f}</b>　"
+                    f"{icon} <span style='color:{color};font-weight:bold;'>{row['涨跌幅']:+.2f}%</span>　"
+                    f"<span style='color:#666666; font-size:12px;'>成交占比 {row['成交额占比']*100:.1f}%</span></div>"
+                )
+            html += "</div>"
+            return html
+        except Exception:
+            return "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'><div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块</div><div style='color:#ff3b30; font-size:14px;'>由于海外网络限制，无法获取行业板块数据。</div></div>"
 
 def build_report():
     html_lines = []
@@ -225,7 +251,7 @@ def build_report():
     html_lines.append(f"<div style='margin-top:8px; padding-top:8px; border-top:1px dashed #e5e5ea; font-size:14px; color:#2a2a2a;'>长尾/其他成分：{'🔺' if other > 0 else ('🔻' if other < 0 else '➖')} <span style='color:{other_color}; font-weight:bold;'>{other:+.2f}%</span></div>")
     html_lines.append("</div>")
 
-    # 🌟 4. 插入热门二级行业板块
+    # 🌟 4. 插入热门行业板块（双接口）
     hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
     html_lines.append(build_hot_sector_card(hs300_change))
 
