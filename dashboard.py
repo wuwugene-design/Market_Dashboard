@@ -6,7 +6,6 @@ import warnings
 from datetime import datetime, timezone, timedelta
 from scipy.stats import percentileofscore
 
-# 忽略警告
 warnings.filterwarnings('ignore')
 
 # ================= 配置区 =================
@@ -39,15 +38,17 @@ STOCKS = {
     "中际旭创": {"code": "sz300308", "weight": 11.39}, "新易盛": {"code": "sz300502", "weight": 5.81}
 }
 
-# 🌟 宏观客观数据配置（需你定期手动更新，每周看一眼即可）
+# 🌟 新增：美股AI巨头代码字典
+US_AI_CODES = {
+    "英伟达": "usNVDA", "AMD": "usAMD", "台积电": "usTSM", "博通": "usAVGO",
+    "微软": "usMSFT", "谷歌": "usGOOGL", "Meta": "usMETA", "亚马逊": "usAMZN",
+    "苹果": "usAAPL"
+}
+
 MACRO_DATA = {
-    "cme_hike_prob": "97.2%",       # CME FedWatch 12月加息概率
-    "cme_date": "2026-11-26",       # 数据截取日期
-    "fed_median_rate": "3.8%",      # 6月点阵图年底利率中值
-    "fed_pce": "3.3%",              # 6月会议核心PCE预测
-    "lpr_1y": "3.0%",               # 1年期LPR
-    "lpr_5y": "3.5%",               # 5年期以上LPR
-    "lpr_months": "12"              # LPR连续持平月数
+    "cme_hike_prob": "97.2%", "cme_date": "2026-11-26",
+    "fed_median_rate": "3.8%", "fed_pce": "3.3%",
+    "lpr_1y": "3.0%", "lpr_5y": "3.5%", "lpr_months": "12"
 }
 # =========================================
 
@@ -122,13 +123,13 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
-# 🌟 更新：客观数据版宏观与产业映射
+# 🌟 更新：包含美股AI巨头与传导状态
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
     html = "<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
-    html += "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:12px;'>🌐 宏观定价与产业映射验证</div>"
+    html += "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:12px;'>🌐 宏观定价与中美AI映射验证</div>"
     
-    # 宏观底座（客观数据）
+    # 1. 宏观利率底座
     html += (
         f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0; border-bottom:1px dashed #f2f2f7;'>"
         f"🇺🇸 <b>美联储：加息定价已近乎充分</b>"
@@ -136,34 +137,51 @@ def build_macro_mapping_card(quotes, sector_etfs):
         f"<span style='color:#666; font-size:12px;'>12月加息概率 <b style='color:#ff3b30;'>{m['cme_hike_prob']}</b> ｜ "
         f"点阵图年底利率中值 {m['fed_median_rate']} ｜ 核心PCE预测 {m['fed_pce']}</span></div>"
     )
-
     html += (
         f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0; border-bottom:1px dashed #f2f2f7;'>"
         f"🇨🇳 <b>中国央行：LPR按兵不动，基调“适度宽松”</b><br>"
         f"<span style='color:#666; font-size:12px;'>1年期LPR {m['lpr_1y']} ｜ 5年期以上LPR {m['lpr_5y']} ｜ 已连续{m['lpr_months']}个月持平</span></div>"
     )
 
-    # 产业映射验证 (基于实时行情，客观计算)
+    # 2. 美股AI巨头涨跌幅
+    us_changes = []
+    us_html = "<div style='margin-top:8px; font-size:13px; color:#2a2a2a;'><b>🇺🇸 美股AI核心（最新收盘）</b><br><div style='margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;'>"
+    for name, code in US_AI_CODES.items():
+        chg = quotes.get(code, {}).get("change", 0.0)
+        us_changes.append(chg)
+        color = "#ff3b30" if chg > 0 else ("#34c759" if chg < 0 else "#2a2a2a")
+        us_html += f"<span style='background:#f8f9fa; padding:2px 8px; border-radius:4px;'>{name} <span style='color:{color}; font-weight:bold;'>{chg:+.2f}%</span></span>"
+    us_html += "</div></div>"
+    html += us_html
+
+    # 3. A股映射与传导状态判定
     ai_etf_change = quotes.get(sector_etfs["AI算力"]["code"], {}).get("change", 0.0)
     semi_etf_change = quotes.get(sector_etfs["半导体"]["code"], {}).get("change", 0.0)
     zjxc_change = quotes.get("sz300308", {}).get("change", 0.0)
     xys_change = quotes.get("sz300502", {}).get("change", 0.0)
     
-    is_mapping_active = ai_etf_change > 0 and (zjxc_change > 0 or xys_change > 0)
-    mapping_status = "✅ 产业链映射生效" if is_mapping_active else "⚠️ 映射钝化/回调"
-    status_color = "#34c759" if is_mapping_active else "#ff3b30"
+    # 计算美股AI硬件均值（取前4个：英伟达、AMD、台积电、博通）
+    us_hw_avg = sum(us_changes[:4]) / 4 if len(us_changes) >= 4 else 0.0
+
+    if us_hw_avg > 0 and ai_etf_change > 0:
+        status, status_color = "✅ 中美AI硬件共振", "#34c759"
+    elif us_hw_avg < 0 and ai_etf_change > 0:
+        status, status_color = "⚠️ A股走出独立韧性", "#ff9500"
+    elif us_hw_avg > 0 and ai_etf_change < 0:
+        status, status_color = "⚠️ A股未跟随美股上涨", "#ff3b30"
+    else:
+        status, status_color = "🔻 中美AI硬件同步回调", "#34c759"
 
     html += (
-        f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0;'>"
-        f"🇺🇸 <b>美股AI巨头领涨</b> ➡️ 🇨🇳 <b>中国上游硬件受益验证</b>：<br>"
+        f"<div style='margin-top:12px; padding-top:10px; border-top:1px dashed #e5e5ea; font-size:13px; line-height:1.9; color:#2a2a2a;'>"
+        f"<b>🇨🇳 A股上游硬件（实时）</b>：<br>"
         f"<div style='margin-top:6px; background:#f8f9fa; padding:8px; border-radius:6px;'>"
         f"AI算力ETF：<span style='color:{'#ff3b30' if ai_etf_change>0 else '#34c759'}; font-weight:bold;'>{ai_etf_change:+.2f}%</span> | "
         f"半导体ETF：<span style='color:{'#ff3b30' if semi_etf_change>0 else '#34c759'}; font-weight:bold;'>{semi_etf_change:+.2f}%</span><br>"
         f"中际旭创：<span style='color:{'#ff3b30' if zjxc_change>0 else '#34c759'}; font-weight:bold;'>{zjxc_change:+.2f}%</span> | "
-        f"新易盛：<span style='color:{'#ff3b30' if xys_change>0 else '#34c759'}; font-weight:bold;'>{xys_change:+.2f}%</span>"
-        f"</div>"
-        f"<div style='margin-top:8px; font-weight:bold; color:{status_color}; font-size:13px;'>"
-        f"{mapping_status}：当前算力/光模块与 A 股科技板块的联动状态。</div>"
+        f"新易盛：<span style='color:{'#ff3b30' if xys_change>0 else '#34c759'}; font-weight:bold;'>{xys_change:+.2f}%</span></div>"
+        f"<div style='margin-top:10px; font-weight:bold; color:{status_color}; font-size:13px;'>{status}</div>"
+        f"<div style='font-size:11px; color:#666; margin-top:4px;'>* 状态基于美股AI硬件均值（{us_hw_avg:+.2f}%）与A股AI算力ETF（{ai_etf_change:+.2f}%）对比</div>"
         f"</div>"
     )
     html += "</div>"
@@ -233,7 +251,7 @@ def build_hot_sector_card(hs300_change):
 
 def build_report():
     html_lines = []
-    all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()]
+    all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()] + list(US_AI_CODES.values())
     quotes = fetch_tencent_quotes(all_codes)
     dj_vals = fetch_danjuan_valuations()
 
@@ -245,7 +263,6 @@ def build_report():
     card_style = "background-color: #ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;"
     title_style = "font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;"
 
-    # 1. 核心宽基表现
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>📊 核心宽基表现</div>")
     broad_names = ["上证指数", "深证成指", "沪深300", "全A指数", "科创50", "创业板指", "创业板50", "创业板300"]
     for name in broad_names:
@@ -255,7 +272,6 @@ def build_report():
         html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：{icon} <span style='color:{color};font-weight:bold;'>{change:+.2f}%</span></div>")
     html_lines.append("</div>")
 
-    # 2. 权重股归因
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🎯 核心权重股影响归因</div>")
     drag_list, pull_list, detail_html = [], [], []
     for name, info in STOCKS.items():
@@ -275,7 +291,6 @@ def build_report():
     html_lines.extend(detail_html)
     html_lines.append("</div>")
 
-    # 3. 细分赛道贡献拆分
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🧩 细分赛道贡献拆分（估算）</div>")
     cyb_change = quotes.get("sz159915", {}).get("change", 0.0)
     sector_total = 0.0
@@ -291,16 +306,13 @@ def build_report():
     html_lines.append(f"<div style='margin-top:8px; padding-top:8px; border-top:1px dashed #e5e5ea; font-size:14px; color:#2a2a2a;'>长尾/其他成分：{'🔺' if other > 0 else ('🔻' if other < 0 else '➖')} <span style='color:{other_color}; font-weight:bold;'>{other:+.2f}%</span></div>")
     html_lines.append("</div>")
 
-    # 4. 热门行业板块
     hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
     html_lines.append(build_hot_sector_card(hs300_change))
 
-    # 5. 核心估值
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位</div>")
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
 
-    # 6. 个股估值
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🏢 个股估值明细</div>")
     for name, info in STOCKS.items():
         pe = quotes.get(info["code"], {}).get("pe", "NA")
@@ -311,7 +323,6 @@ def build_report():
         html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：PE <b>{pe}</b>，历史分位 <b>{hist_pct}</b></div>")
     html_lines.append("</div>")
 
-    # 🌟 7. 压轴大戏：宏观与产业映射逻辑（带客观数据）
     html_lines.append(build_macro_mapping_card(quotes, SECTOR_ETFS))
 
     html_lines.append("<div style='font-size: 11px; color: #666666; text-align: center; margin-top: 10px;'>风险提示：数据为复盘口径，不构成投资建议。投资需谨慎。</div>")
