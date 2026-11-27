@@ -26,6 +26,14 @@ DANJUAN_MAP = {
     "全A指数": "SH000985", "科创50": "SH000688", "创业板指": "SZ399006",
     "创业板50": "SZ399673", "创业板300": "SZ399012",
 }
+
+# 🌟 新增：年初基准PE（2026年1月2日），用于计算今年以来估值消化幅度
+YTD_START_PE = {
+    "上证指数": 18.5, "深证成指": 27.6, "沪深300": 15.2,
+    "全A指数": 21.5, "科创50": 95.0, "创业板指": 32.8,
+    "创业板50": 26.5, "创业板300": 55.0
+}
+
 FALLBACK_DATA = {
     "上证指数": {"pe": "15.8", "pct": 76.5, "note": "（参考）"},
     "全A指数": {"pe": "18.7", "pct": 62.5, "note": "（参考）"},
@@ -38,7 +46,6 @@ STOCKS = {
     "中际旭创": {"code": "sz300308", "weight": 11.39}, "新易盛": {"code": "sz300502", "weight": 5.81}
 }
 
-# 🌟 新增：美股AI巨头代码字典
 US_AI_CODES = {
     "英伟达": "usNVDA", "AMD": "usAMD", "台积电": "usTSM", "博通": "usAVGO",
     "微软": "usMSFT", "谷歌": "usGOOGL", "Meta": "usMETA", "亚马逊": "usAMZN",
@@ -97,10 +104,12 @@ def get_progress_bar(pct):
     else: color = "#ff3b30"
     return f"<div style='background-color:#f2f2f7; border-radius:4px; height:6px; width:100%; margin-top:6px; margin-bottom:12px;'><div style='background-color:{color}; height:6px; border-radius:4px; width:{pct}%;'></div></div>"
 
+# 🌟 更新：计算今年以来PE变化
 def get_valuation_html(name, dj_vals):
     val = dj_vals.get(DANJUAN_MAP.get(name, ""), {})
     pe = val.get('pe')
     pct = val.get('pct')
+    
     if pe is None or pct is None:
         fallback = FALLBACK_DATA.get(name, {})
         pe = fallback.get('pe', 'NA')
@@ -108,7 +117,21 @@ def get_valuation_html(name, dj_vals):
         note = f"<span style='color:#666666;font-size:11px;'>{fallback.get('note','')}</span>"
     else:
         note = ""
-    return f"<div style='font-size:14px; color:#2a2a2a;'>{name}：PE {pe}，分位 {pct} {note}</div>{get_progress_bar(pct)}"
+
+    # 计算今年以来 PE 变化
+    ytd_pe_change_html = ""
+    if pe != "NA" and name in YTD_START_PE:
+        try:
+            start_pe = YTD_START_PE[name]
+            current_pe = float(pe)
+            chg_pct = (current_pe - start_pe) / start_pe * 100
+            color = "#34c759" if chg_pct < 0 else "#ff3b30" # 跌了显绿（估值消化），涨了显红
+            arrow = "🔻" if chg_pct < 0 else "🔺"
+            ytd_pe_change_html = f"<span style='font-size:11px; color:{color}; margin-left:6px;'>{arrow} 今年以来PE {chg_pct:+.1f}%</span>"
+        except:
+            pass
+
+    return f"<div style='font-size:14px; color:#2a2a2a;'>{name}：PE {pe}，分位 {pct} {note}{ytd_pe_change_html}</div>{get_progress_bar(pct)}"
 
 def get_stock_hist_percentile(code):
     try:
@@ -123,13 +146,11 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
-# 🌟 更新：包含美股AI巨头与传导状态
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
     html = "<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
     html += "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:12px;'>🌐 宏观定价与中美AI映射验证</div>"
     
-    # 1. 宏观利率底座
     html += (
         f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0; border-bottom:1px dashed #f2f2f7;'>"
         f"🇺🇸 <b>美联储：加息定价已近乎充分</b>"
@@ -137,13 +158,13 @@ def build_macro_mapping_card(quotes, sector_etfs):
         f"<span style='color:#666; font-size:12px;'>12月加息概率 <b style='color:#ff3b30;'>{m['cme_hike_prob']}</b> ｜ "
         f"点阵图年底利率中值 {m['fed_median_rate']} ｜ 核心PCE预测 {m['fed_pce']}</span></div>"
     )
+
     html += (
         f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0; border-bottom:1px dashed #f2f2f7;'>"
         f"🇨🇳 <b>中国央行：LPR按兵不动，基调“适度宽松”</b><br>"
         f"<span style='color:#666; font-size:12px;'>1年期LPR {m['lpr_1y']} ｜ 5年期以上LPR {m['lpr_5y']} ｜ 已连续{m['lpr_months']}个月持平</span></div>"
     )
 
-    # 2. 美股AI巨头涨跌幅
     us_changes = []
     us_html = "<div style='margin-top:8px; font-size:13px; color:#2a2a2a;'><b>🇺🇸 美股AI核心（最新收盘）</b><br><div style='margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;'>"
     for name, code in US_AI_CODES.items():
@@ -154,13 +175,11 @@ def build_macro_mapping_card(quotes, sector_etfs):
     us_html += "</div></div>"
     html += us_html
 
-    # 3. A股映射与传导状态判定
     ai_etf_change = quotes.get(sector_etfs["AI算力"]["code"], {}).get("change", 0.0)
     semi_etf_change = quotes.get(sector_etfs["半导体"]["code"], {}).get("change", 0.0)
     zjxc_change = quotes.get("sz300308", {}).get("change", 0.0)
     xys_change = quotes.get("sz300502", {}).get("change", 0.0)
     
-    # 计算美股AI硬件均值（取前4个：英伟达、AMD、台积电、博通）
     us_hw_avg = sum(us_changes[:4]) / 4 if len(us_changes) >= 4 else 0.0
 
     if us_hw_avg > 0 and ai_etf_change > 0:
@@ -309,7 +328,7 @@ def build_report():
     hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
     html_lines.append(build_hot_sector_card(hs300_change))
 
-    html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位</div>")
+    html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位（含今年以来PE变动）</div>")
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
 
