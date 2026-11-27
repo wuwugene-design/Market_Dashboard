@@ -107,17 +107,71 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
+# 🌟 新增：构建热门二级行业卡片
+def build_hot_sector_card(hs300_change):
+    try:
+        # 获取申万二级行业实时行情
+        df = ak.sw_index_second_spot()
+        
+        # 兼容不同版本的列名，寻找需要的列
+        name_col = '指数名称' if '指数名称' in df.columns else df.columns[1]
+        change_col = '涨跌幅' if '涨跌幅' in df.columns else df.columns[3]
+        amount_col = '成交额' if '成交额' in df.columns else df.columns[6]
+        turnover_col = '换手率' if '换手率' in df.columns else df.columns[9]
+        
+        # 数据清洗转换
+        df = df[[name_col, change_col, amount_col, turnover_col]].copy()
+        df.columns = ['板块', '涨跌幅', '成交额', '换手率']
+        df['涨跌幅'] = pd.to_numeric(df['涨跌幅'], errors='coerce').fillna(0)
+        df['成交额'] = pd.to_numeric(df['成交额'], errors='coerce').fillna(0)
+        df['换手率'] = pd.to_numeric(df['换手率'], errors='coerce').fillna(0)
+        
+        # 计算相对涨幅和成交额占比
+        df['相对涨幅'] = df['涨跌幅'] - hs300_change
+        total_amount = df['成交额'].sum()
+        df['成交额占比'] = df['成交额'] / total_amount if total_amount > 0 else 0
+
+        # 极值标准化打分 (0-100)
+        def minmax(series):
+            if series.max() == series.min(): return 50.0
+            return (series - series.min()) / (series.max() - series.min() + 1e-9) * 100
+
+        df['score_amount'] = minmax(df['成交额占比']) * 0.40
+        df['score_turnover'] = minmax(df['换手率']) * 0.35
+        df['score_change'] = minmax(df['相对涨幅']) * 0.25
+        
+        df['总分'] = df['score_amount'] + df['score_turnover'] + df['score_change']
+        
+        # 取前 10 名
+        top10 = df.nlargest(10, '总分')
+
+        html = "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'>"
+        html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门二级行业（量·换手·涨幅）</div>"
+        for _, row in top10.iterrows():
+            color = "#ff3b30" if row['涨跌幅'] > 0 else ("#34c759" if row['涨跌幅'] < 0 else "#2a2a2a")
+            icon = "🔺" if row['涨跌幅'] > 0 else ("🔻" if row['涨跌幅'] < 0 else "➖")
+            html += (
+                f"<div style='font-size:14px; line-height:1.8; padding:6px 0; border-bottom:1px dashed #f2f2f7; color:#2a2a2a;'>"
+                f"<b>{row['板块']}</b>　热度 <b>{row['总分']:.0f}</b>　"
+                f"{icon} <span style='color:{color};font-weight:bold;'>{row['涨跌幅']:+.2f}%</span>　"
+                f"<span style='color:#666666; font-size:12px;'>成交占比 {row['成交额占比']*100:.1f}% | 换手率 {row['换手率']:.1f}%</span></div>"
+            )
+        html += "</div>"
+        return html
+    except Exception as e:
+        print(f"获取热门板块失败: {e}")
+        # 如果获取失败，返回一个友好的提示卡片，不影响其他数据
+        return "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'><div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门二级行业</div><div style='color:#999; font-size:14px;'>数据获取失败，可能被限流，请稍后再试。</div></div>"
+
 def build_report():
     html_lines = []
     all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()]
     quotes = fetch_tencent_quotes(all_codes)
     dj_vals = fetch_danjuan_valuations()
 
-    # 获取北京时间
     bj_time = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
     
     html_lines.append("<div style='background-color:#f2f2f7; padding: 12px; font-family: -apple-system, sans-serif;'>")
-    # 顶部时间戳
     html_lines.append(f"<div style='text-align:center; font-size:12px; color:#8e8e93; margin-bottom:10px;'>数据更新时间：{bj_time} (每15分钟自动更新)</div>")
 
     card_style = "background-color: #ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;"
@@ -171,12 +225,16 @@ def build_report():
     html_lines.append(f"<div style='margin-top:8px; padding-top:8px; border-top:1px dashed #e5e5ea; font-size:14px; color:#2a2a2a;'>长尾/其他成分：{'🔺' if other > 0 else ('🔻' if other < 0 else '➖')} <span style='color:{other_color}; font-weight:bold;'>{other:+.2f}%</span></div>")
     html_lines.append("</div>")
 
-    # 4. 核心估值
+    # 🌟 4. 插入热门二级行业板块
+    hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
+    html_lines.append(build_hot_sector_card(hs300_change))
+
+    # 5. 核心估值
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位</div>")
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
 
-    # 5. 个股估值
+    # 6. 个股估值
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🏢 个股估值明细</div>")
     for name, info in STOCKS.items():
         pe = quotes.get(info["code"], {}).get("pe", "NA")
@@ -192,7 +250,6 @@ def build_report():
     return "".join(html_lines)
 
 def save_html(report_html):
-    # 网页设置成每 5 分钟（300秒）自动刷新一次
     full_html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
