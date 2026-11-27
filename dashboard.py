@@ -6,7 +6,7 @@ import warnings
 from datetime import datetime, timezone, timedelta
 from scipy.stats import percentileofscore
 
-# 忽略一些不影响运行的警告
+# 忽略警告
 warnings.filterwarnings('ignore')
 
 # ================= 配置区 =================
@@ -111,36 +111,65 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
-# 🌟 优化版：双接口获取热门板块（东财+同花顺备用）
+# 🌟 新增：宏观与产业映射逻辑验证
+def build_macro_mapping_card(quotes, sector_etfs):
+    html = "<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
+    html += "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:12px;'>🌐 宏观与产业映射逻辑验证</div>"
+    
+    # 宏观底座
+    html += (
+        f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0; border-bottom:1px dashed #f2f2f7;'>"
+        f"🇺🇸 <b>美联储降息预期</b> <span style='color:#666;'>(流动性释放)</span> ➡️ "
+        f"🇨🇳 <b>国内降息降准</b> <span style='color:#666;'>(资产荒)</span><br>"
+        f"<span style='color:#666; font-size:12px;'>➡️ 资金涌向高成长：<b>AI算力/半导体等硬科技产业链</b>。</span></div>"
+    )
+
+    # 产业映射验证 (抓取 ETF 和个股数据)
+    ai_etf_change = quotes.get(sector_etfs["AI算力"]["code"], {}).get("change", 0.0)
+    semi_etf_change = quotes.get(sector_etfs["半导体"]["code"], {}).get("change", 0.0)
+    zjxc_change = quotes.get("sz300308", {}).get("change", 0.0) # 中际旭创
+    xys_change = quotes.get("sz300502", {}).get("change", 0.0)  # 新易盛
+    
+    # 判断是否在共振
+    is_mapping_active = ai_etf_change > 0 and (zjxc_change > 0 or xys_change > 0)
+    mapping_status = "✅ 产业链映射生效" if is_mapping_active else "⚠️ 映射钝化/回调"
+    status_color = "#34c759" if is_mapping_active else "#ff3b30"
+
+    html += (
+        f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0;'>"
+        f"🇺🇸 <b>美股AI巨头领涨</b> ➡️ 🇨🇳 <b>中国上游硬件受益</b>：<br>"
+        f"<div style='margin-top:6px; background:#f8f9fa; padding:8px; border-radius:6px;'>"
+        f"AI算力ETF：<span style='color:{'#ff3b30' if ai_etf_change>0 else '#34c759'}; font-weight:bold;'>{ai_etf_change:+.2f}%</span> | "
+        f"半导体ETF：<span style='color:{'#ff3b30' if semi_etf_change>0 else '#34c759'}; font-weight:bold;'>{semi_etf_change:+.2f}%</span><br>"
+        f"中际旭创：<span style='color:{'#ff3b30' if zjxc_change>0 else '#34c759'}; font-weight:bold;'>{zjxc_change:+.2f}%</span> | "
+        f"新易盛：<span style='color:{'#ff3b30' if xys_change>0 else '#34c759'}; font-weight:bold;'>{xys_change:+.2f}%</span>"
+        f"</div>"
+        f"<div style='margin-top:8px; font-weight:bold; color:{status_color}; font-size:13px;'>"
+        f"{mapping_status}：当前算力/光模块正成为 A 股科技板块的锚。</div>"
+        f"</div>"
+    )
+    html += "</div>"
+    return html
+
 def build_hot_sector_card(hs300_change):
-    # 方案一：尝试东方财富（带换手率）
     try:
         df = ak.stock_board_industry_name_em()
         df = df[['板块名称', '涨跌幅', '换手率', '总市值']].copy()
         df.columns = ['板块', '涨跌幅', '换手率', '总市值']
-        
-        # 转换类型
         for col in ['涨跌幅', '换手率', '总市值']:
             df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
-            
-        # 估算成交额 = 总市值 * 换手率，并算占比
         df['成交额'] = df['总市值'] * (df['换手率'] / 100)
         total_amount = df['成交额'].sum()
         df['成交额占比'] = df['成交额'] / total_amount if total_amount > 0 else 0
-        
         df['相对涨幅'] = df['涨跌幅'] - hs300_change
-
         def minmax(series):
             if series.max() == series.min(): return 50.0
             return (series - series.min()) / (series.max() - series.min() + 1e-9) * 100
-
         df['score_amount'] = minmax(df['成交额占比']) * 0.40
         df['score_turnover'] = minmax(df['换手率']) * 0.35
         df['score_change'] = minmax(df['相对涨幅']) * 0.25
         df['总分'] = df['score_amount'] + df['score_turnover'] + df['score_change']
-        
         top10 = df.nlargest(10, '总分')
-
         html = "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'>"
         html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块（量·换手·涨幅）</div>"
         for _, row in top10.iterrows():
@@ -155,24 +184,19 @@ def build_hot_sector_card(hs300_change):
         html += "</div>"
         return html
     except Exception:
-        # 方案二：东方财富失败，切换到同花顺（降级方案，不含换手率，仅成交额与涨幅）
         try:
             df = ak.stock_board_industry_summary_ths()
             df = df[['板块', '涨跌幅', '总成交额']].copy()
             df['涨跌幅'] = pd.to_numeric(df['涨跌幅'], errors='coerce').fillna(0)
             df['总成交额'] = pd.to_numeric(df['总成交额'], errors='coerce').fillna(0)
-            
             total_amount = df['总成交额'].sum()
             df['成交额占比'] = df['总成交额'] / total_amount
             df['相对涨幅'] = df['涨跌幅'] - hs300_change
-
             def minmax(series):
                 if series.max() == series.min(): return 50.0
                 return (series - series.min()) / (series.max() - series.min() + 1e-9) * 100
-
             df['总分'] = minmax(df['成交额占比']) * 0.60 + minmax(df['相对涨幅']) * 0.40
             top10 = df.nlargest(10, '总分')
-
             html = "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'>"
             html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块（量·涨幅）</div>"
             for _, row in top10.iterrows():
@@ -213,7 +237,10 @@ def build_report():
         html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：{icon} <span style='color:{color};font-weight:bold;'>{change:+.2f}%</span></div>")
     html_lines.append("</div>")
 
-    # 2. 权重股归因
+    # 🌟 2. 插入：宏观与产业映射逻辑
+    html_lines.append(build_macro_mapping_card(quotes, SECTOR_ETFS))
+
+    # 3. 权重股归因
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🎯 核心权重股影响归因</div>")
     drag_list, pull_list, detail_html = [], [], []
     total_big_contrib = 0.0
@@ -235,7 +262,7 @@ def build_report():
     html_lines.extend(detail_html)
     html_lines.append("</div>")
 
-    # 3. 细分赛道贡献拆分
+    # 4. 细分赛道贡献拆分
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🧩 细分赛道贡献拆分（估算）</div>")
     cyb_change = quotes.get("sz159915", {}).get("change", 0.0)
     sector_total = 0.0
@@ -251,16 +278,16 @@ def build_report():
     html_lines.append(f"<div style='margin-top:8px; padding-top:8px; border-top:1px dashed #e5e5ea; font-size:14px; color:#2a2a2a;'>长尾/其他成分：{'🔺' if other > 0 else ('🔻' if other < 0 else '➖')} <span style='color:{other_color}; font-weight:bold;'>{other:+.2f}%</span></div>")
     html_lines.append("</div>")
 
-    # 🌟 4. 插入热门行业板块（双接口）
+    # 5. 热门行业板块
     hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
     html_lines.append(build_hot_sector_card(hs300_change))
 
-    # 5. 核心估值
+    # 6. 核心估值
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位</div>")
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
 
-    # 6. 个股估值
+    # 7. 个股估值
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🏢 个股估值明细</div>")
     for name, info in STOCKS.items():
         pe = quotes.get(info["code"], {}).get("pe", "NA")
