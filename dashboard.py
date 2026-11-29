@@ -182,26 +182,69 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
-# ===== ETF 阶梯回测 =====
-def _etf_monthly(code):
-    closes = []
+# ===== 数据源：腾讯优先（海外 IP 最稳），东财、新浪兜底 =====
+def _df_ohlc(df):
+    df = df.reset_index()
+    m = {str(c).lower(): c for c in df.columns}
+    dcol = m.get("date") or m.get("日期")
+    ccol = m.get("close") or m.get("收盘")
+    hcol = m.get("high") or m.get("最高")
+    lcol = m.get("low") or m.get("最低")
+    if not all([dcol, ccol, hcol, lcol]):
+        return [], [], [], []
+    return (df[dcol].astype(str).tolist(), df[ccol].astype(float).tolist(),
+            df[hcol].astype(float).tolist(), df[lcol].astype(float).tolist())
+
+def _tx_daily(symbol):
+    """腾讯日线：ETF 和个股都能取"""
+    try:
+        df = ak.stock_zh_a_hist_tx(symbol=symbol, start_date="20100101",
+                                   end_date="20991231", adjust="qfq")
+        return _df_ohlc(df)
+    except Exception:
+        return [], [], [], []
+
+def _etf_daily(code):
+    prefix = "sz" if code.startswith("1") else "sh"
+    d, c, h, l = _tx_daily(prefix + code)
+    if c:
+        return d, c
     try:
         df = ak.fund_etf_hist_em(symbol=code, period="daily", start_date="20100101",
                                  end_date="20991231", adjust="qfq")
-        closes = [float(x) for x in df["收盘"].tolist()]
+        return df["日期"].astype(str).tolist(), df["收盘"].astype(float).tolist()
     except Exception:
-        try:
-            prefix = "sz" if code.startswith("1") else "sh"
-            df = ak.fund_etf_hist_sina(symbol=prefix + code)
-            closes = [float(x) for x in df["close"].tolist()]
-        except Exception:
-            return []
-    if len(closes) < 22:
+        return [], []
+
+def _stock_daily(code):
+    prefix = "sz" if code.startswith("3") else "sh"
+    d, c, h, l = _tx_daily(prefix + code)
+    if c:
+        return d, c, h, l
+    try:
+        df = ak.stock_zh_a_hist(symbol=code, period="daily", start_date="20100101",
+                                end_date="20991231", adjust="qfq")
+        d2, c2, h2, l2 = _df_ohlc(df)
+        if c2:
+            return d2, c2, h2, l2
+    except Exception:
+        pass
+    try:
+        df = ak.stock_zh_a_daily(symbol=prefix + code, start_date="20100101",
+                                 end_date="20991231", adjust="qfq")
+        return _df_ohlc(df)
+    except Exception:
+        return [], [], [], []
+
+def _etf_monthly(code):
+    _, closes = _etf_daily(code)
+    if not closes or len(closes) < 22:
         return []
     monthly = closes[::21]
     monthly[-1] = closes[-1]
     return monthly
 
+# ===== ETF 阶梯回测 =====
 def _backtest(buy1, start, rets, cfg):
     lv = [buy1 * (1 - cfg["gap"]) ** i for i in range(cfg["levels"])]
     random.seed(1)
@@ -293,48 +336,6 @@ def build_strategy_card(dj_vals):
             + note + "</div>")
 
 # ===== 个股信号回测（不走定投）=====
-def _df_ohlc(df):
-    df = df.reset_index()
-    m = {str(c).lower(): c for c in df.columns}
-    dcol = m.get("date") or m.get("日期")
-    ccol = m.get("close") or m.get("收盘")
-    hcol = m.get("high") or m.get("最高")
-    lcol = m.get("low") or m.get("最低")
-    if not all([dcol, ccol, hcol, lcol]):
-        return [], [], [], []
-    return (df[dcol].astype(str).tolist(), df[ccol].astype(float).tolist(),
-            df[hcol].astype(float).tolist(), df[lcol].astype(float).tolist())
-
-def _etf_daily(code):
-    try:
-        df = ak.fund_etf_hist_em(symbol=code, period="daily", start_date="20100101",
-                                 end_date="20991231", adjust="qfq")
-        return df["日期"].astype(str).tolist(), df["收盘"].astype(float).tolist()
-    except Exception:
-        try:
-            prefix = "sz" if code.startswith("1") else "sh"
-            df = ak.fund_etf_hist_sina(symbol=prefix + code)
-            return df["date"].astype(str).tolist(), df["close"].astype(float).tolist()
-        except Exception:
-            return [], []
-
-def _stock_daily(code):
-    prefix = "sz" if code.startswith("3") else "sh"
-    try:
-        df = ak.stock_zh_a_hist(symbol=code, period="daily", start_date="20100101",
-                                end_date="20991231", adjust="qfq")
-        d, c, h, l = _df_ohlc(df)
-        if c:
-            return d, c, h, l
-    except Exception:
-        pass
-    try:
-        df = ak.stock_zh_a_daily(symbol=prefix + code, start_date="20100101",
-                                 end_date="20991231", adjust="qfq")
-        return _df_ohlc(df)
-    except Exception:
-        return [], [], [], []
-
 def _bt_status_card(msg):
     return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px;"
             " border:1px solid #e5e5ea;'>"
@@ -376,7 +377,7 @@ def build_stock_bt_card():
     dates, closes = _etf_daily(cfg["etf"])
     if not closes or len(closes) < 300:
         return _bt_status_card(f"ETF 日线没取到（{cfg['etf']}，只有 {len(closes)} 根）。"
-                               "东财和新浪两个源都失败，通常是网络或接口变动。")
+                               "腾讯、东财、新浪三个源都失败。")
     sig = _signals(closes, cfg["dd_trigger"])
     if not sig:
         return _bt_status_card(f"ETF 日线 {len(closes)} 根已取到，但回撤超 "
@@ -389,7 +390,7 @@ def build_stock_bt_card():
             data[code] = (d, c, h, l)
     if not data:
         return _bt_status_card(f"ETF 日线正常（{len(closes)} 根、{len(sig)} 次信号），"
-                               "但 6 只个股行情全部取不到——个股走的是东财/新浪，被挡的话会同时失败。")
+                               "但 6 只个股行情全部取不到——腾讯、东财、新浪三个源都失败。")
 
     rows, primary_streak = [], None
     for tp, sl in cfg["grid"]:
