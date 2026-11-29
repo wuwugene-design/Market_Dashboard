@@ -60,9 +60,8 @@ MACRO_DATA = {
     "lpr_1y": "3.0%", "lpr_5y": "3.5%", "lpr_months": "12"
 }
 
-# ===== 策略配置：全部可调，代码里不写死任何结论 =====
+# ===== 策略配置 =====
 STRATEGY = {
-    # 买一填指数点数（不是 ETF 价格），单位：点
     "targets": [("399006", "创业板指", 2184), ("000698", "科创100", 1354)],
     "capital": 100, "first": 25, "step": 12.5,
     "levels": 7, "gap": 0.15, "exit_mult": 1.4,
@@ -122,7 +121,7 @@ def get_progress_bar(pct):
     else: color = "#ff3b30"
     return f"<div style='background-color:#f2f2f7; border-radius:4px; height:6px; width:100%; margin-top:6px; margin-bottom:12px;'><div style='background-color:{color}; height:6px; border-radius:4px; width:{pct}%;'></div></div>"
 
-# 🌟 更新：计算今年以来PE变化 + 增加 PB
+# 🌟 获取估值 HTML（包含今年以来PE变化 + PB）
 def get_valuation_html(name, dj_vals):
     val = dj_vals.get(DANJUAN_MAP.get(name, ""), {})
     pe = val.get('pe')
@@ -138,14 +137,13 @@ def get_valuation_html(name, dj_vals):
     else:
         note = ""
 
-    # 计算今年以来 PE 变化
     ytd_pe_change_html = ""
     if pe != "NA" and name in YTD_START_PE:
         try:
             start_pe = YTD_START_PE[name]
             current_pe = float(pe)
             chg_pct = (current_pe - start_pe) / start_pe * 100
-            color = "#34c759" if chg_pct < 0 else "#ff3b30" # 跌了显绿（估值消化），涨了显红
+            color = "#34c759" if chg_pct < 0 else "#ff3b30"
             arrow = "🔻" if chg_pct < 0 else "🔺"
             ytd_pe_change_html = f"<span style='font-size:11px; color:{color}; margin-left:6px;'>{arrow} 今年以来PE {chg_pct:+.1f}%</span>"
         except:
@@ -170,22 +168,23 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
-# ===== 策略：指数月度序列 / 胜率 =====
+# ===== 策略：指数月度序列（防封锁版） =====
 def _index_monthly(symbol):
+    # 优先使用腾讯接口（对海外 IP 极度友好）
     try:
-        df = ak.index_zh_a_hist(symbol=symbol, period="monthly",
-                                start_date="20100101", end_date="20991231")
-        return [float(x) for x in df["收盘"].tolist()]
+        prefix = "sz" if symbol.startswith("399") else "sh"
+        df = ak.stock_zh_index_daily_tx(symbol=prefix + symbol)
+        closes = [float(x) for x in df["close"].tolist()]
+        return closes[::21]
     except Exception:
+        # 备用：东方财富接口
         try:
-            prefix = "sz" if symbol.startswith("399") else "sh"
-            df = ak.stock_zh_index_daily(symbol=prefix + symbol)
-            return [float(x) for x in df["close"].tolist()][::21]
+            df = ak.index_zh_a_hist(symbol=symbol, period="monthly", start_date="20100101", end_date="20991231")
+            return [float(x) for x in df["收盘"].tolist()]
         except Exception:
             return []
 
 def _win_rate(buy1, start, rets, cfg):
-    """从当前点位出发，N 个月内涨到 买一×exit_mult 的模拟概率"""
     lv = [buy1 * (1 - cfg["gap"]) ** i for i in range(cfg["levels"])]
     random.seed(1)
     win = 0
@@ -233,7 +232,10 @@ def build_strategy_card(dj_vals):
             f"<div style='font-size:26px; font-weight:700; color:{color};'>{win * 100:.0f}%</div></div>")
 
     if not rows:
-        return ""
+        return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
+                "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:6px;'>🎚️ 当前买点胜率</div>"
+                "<div style='font-size:13px; color:#ff3b30;'>数据获取失败（可能是海外网络波动），请稍后刷新或重试。</div></div>")
+    
     return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px;"
             " border:1px solid #e5e5ea;'>"
             "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:6px;'>🎚️ 当前买点胜率</div>"
@@ -448,11 +450,15 @@ def build_report():
     return "".join(html_lines)
 
 def save_html(report_html):
+    # 加入强制防缓存 Meta 标签
     full_html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <meta http-equiv="refresh" content="300">
     <title>全市场复盘面板</title>
     <style>body {{ margin: 0; background-color: #f2f2f7; }}</style>
