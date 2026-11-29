@@ -27,6 +27,8 @@ DANJUAN_MAP = {
     "上证指数": "SH000001", "深证成指": "SZ399001", "沪深300": "SH000300",
     "全A指数": "SH000985", "科创50": "SH000688", "创业板指": "SZ399006",
     "创业板50": "SZ399673", "创业板300": "SZ399012", "科创100": "SH000698",
+    # ETF 名称 → 对应指数，用于取 PB 分位
+    "创业板ETF": "SZ399006", "科创100ETF": "SH000698",
 }
 
 # 🌟 年初基准PE（2026年1月2日），用于计算今年以来估值消化幅度
@@ -60,9 +62,10 @@ MACRO_DATA = {
     "lpr_1y": "3.0%", "lpr_5y": "3.5%", "lpr_months": "12"
 }
 
-# ===== 策略配置 =====
+# ===== 策略配置：全部可调 =====
+# 走 ETF：回测序列用实际持有的 ETF，买一填 ETF 成交价（元）；填 None = 用现价
 STRATEGY = {
-    "targets": [("399006", "创业板指", 2184), ("000698", "科创100", 1354)],
+    "targets": [("159915", "创业板ETF", None), ("589980", "科创100ETF", None)],
     "capital": 100, "first": 25, "step": 12.5,
     "levels": 7, "gap": 0.15, "exit_mult": 1.4,
     "pb_gate": 25,          # PB 分位 >= 此值则暂停加仓；None = 关闭
@@ -168,21 +171,26 @@ def get_stock_hist_percentile(code):
     except Exception:
         return "NA"
 
-# ===== 策略：指数月度序列（防封锁版） =====
-def _index_monthly(symbol):
-    # 优先使用腾讯接口（对海外 IP 极度友好）
+# ===== 策略：ETF 月度序列（防滞后 + 防封锁） =====
+def _etf_monthly(code):
+    closes = []
     try:
-        prefix = "sz" if symbol.startswith("399") else "sh"
-        df = ak.stock_zh_index_daily_tx(symbol=prefix + symbol)
-        closes = [float(x) for x in df["close"].tolist()]
-        return closes[::21]
+        df = ak.fund_etf_hist_em(symbol=code, period="daily", start_date="20100101",
+                                 end_date="20991231", adjust="qfq")
+        closes = [float(x) for x in df["收盘"].tolist()]
     except Exception:
-        # 备用：东方财富接口
         try:
-            df = ak.index_zh_a_hist(symbol=symbol, period="monthly", start_date="20100101", end_date="20991231")
-            return [float(x) for x in df["收盘"].tolist()]
+            prefix = "sz" if code.startswith("1") else "sh"
+            df = ak.fund_etf_hist_sina(symbol=prefix + code)
+            closes = [float(x) for x in df["close"].tolist()]
         except Exception:
             return []
+
+    if len(closes) < 22:
+        return []
+    monthly = closes[::21]
+    monthly[-1] = closes[-1]      # 最后一个点强制用最新收盘，避免滞后最多 20 个交易日
+    return monthly
 
 def _win_rate(buy1, start, rets, cfg):
     lv = [buy1 * (1 - cfg["gap"]) ** i for i in range(cfg["levels"])]
@@ -209,33 +217,42 @@ def build_strategy_card(dj_vals):
     cfg = STRATEGY
     rows = []
     for code, name, buy1 in cfg["targets"]:
-        closes = _index_monthly(code)
+        closes = _etf_monthly(code)
         if not closes or len(closes) < 24:
             continue
         start = closes[-1]
+        b = float(buy1) if buy1 else start
         rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes))]
-        win = _win_rate(buy1, start, rets, cfg)
+        win = _win_rate(b, start, rets, cfg)
 
         pb_pct = dj_vals.get(DANJUAN_MAP.get(name, ""), {}).get("pb_pct")
         allow = pb_pct is None or pb_pct < cfg["pb_gate"]
         gate = "可加仓" if allow else f"暂停加仓（闸门 {cfg['pb_gate']}）"
         pb_txt = f"PB分位 {pb_pct} · {gate}" if pb_pct is not None else f"PB分位 NA · {gate}"
 
-        exit_pt = buy1 * cfg["exit_mult"]
+        exit_pt = b * cfg["exit_mult"]
+        years = cfg["months"] / 12
+        if start >= exit_pt:
+            need_txt = "现价已在 1.4 线上方"
+        else:
+            need = (exit_pt / start) ** (1 / years) - 1
+            need_txt = f"{int(years)}年需年化 {need * 100:.1f}%"
+
         color = "#34c759" if win >= 0.6 else ("#ff9500" if win >= 0.4 else "#ff3b30")
         rows.append(
             "<div style='display:flex; justify-content:space-between; align-items:center;"
             " padding:10px 0; border-bottom:1px dashed #f2f2f7;'>"
             f"<div><div style='font-size:14px; color:#2a2a2a; font-weight:600;'>{name}</div>"
-            f"<div style='font-size:11px; color:#8e8e93; margin-top:3px;'>"
-            f"买一 {buy1:,.0f} · 1.4线 {exit_pt:,.0f} · 现价 {start:,.0f} 点 · {pb_txt}</div></div>"
+            f"<div style='font-size:11px; color:#8e8e93; margin-top:3px; line-height:1.6;'>"
+            f"买一 {b:.2f} · 1.4线 {exit_pt:.2f} · 现价 {start:.2f} 元<br>"
+            f"{pb_txt} · {need_txt}</div></div>"
             f"<div style='font-size:26px; font-weight:700; color:{color};'>{win * 100:.0f}%</div></div>")
 
     if not rows:
         return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
                 "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:6px;'>🎚️ 当前买点胜率</div>"
-                "<div style='font-size:13px; color:#ff3b30;'>数据获取失败（可能是海外网络波动），请稍后刷新或重试。</div></div>")
-    
+                "<div style='font-size:13px; color:#ff3b30;'>ETF 数据获取失败（网络波动），稍后刷新或重试。</div></div>")
+
     return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px;"
             " border:1px solid #e5e5ea;'>"
             "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:6px;'>🎚️ 当前买点胜率</div>"
@@ -450,7 +467,6 @@ def build_report():
     return "".join(html_lines)
 
 def save_html(report_html):
-    # 加入强制防缓存 Meta 标签
     full_html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
