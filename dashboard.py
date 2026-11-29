@@ -180,9 +180,7 @@ def get_stock_hist_percentile(code):
         df_10y = df.tail(2500)
         return round(percentileofscore(df_10y['PE(TTM)'].astype(float), current_pe, kind="rank"), 1)
     except Exception:
-        return "NA"
-
-# ===== ETF 阶梯回测 =====
+        return "NA"# ===== ETF 阶梯回测 =====
 def _etf_monthly(code):
     closes = []
     try:
@@ -290,9 +288,7 @@ def build_strategy_card(dj_vals):
             f"<div style='font-size:11px; color:#8e8e93; margin-top:8px;'>"
             f"* {cfg['months']}个月 · 档距 {cfg['gap'] * 100:.0f}% · {cfg['exit_mult']}倍出场 · "
             f"首仓 {cfg['first']:g}万 + 每档 {cfg['step']:g}万 · {cfg['sims']}次模拟 · 收益为总资金口径</div>"
-            + note + "</div>")
-
-# ===== 个股信号回测（不走定投）=====
+            + note + "</div>")# ===== 个股信号回测（不走定投）=====
 def _df_ohlc(df):
     df = df.reset_index()
     m = {str(c).lower(): c for c in df.columns}
@@ -463,8 +459,7 @@ def build_stock_bt_card():
             f"{len(data)} 只个股 · 最长持有 {cfg['max_days']} 日 · 共 {len(sig)} 次信号 · "
             f"最大连亏 {primary_streak} 笔</div>"
             + head + "".join(rows) + note + "</div>")
-
-def build_macro_mapping_card(quotes, sector_etfs):
+    def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
     html = "<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
     html += "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:12px;'>🌐 宏观定价与中美AI映射验证</div>"
