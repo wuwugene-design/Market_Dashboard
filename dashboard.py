@@ -2,6 +2,8 @@ import requests
 import akshare as ak
 import pandas as pd
 import os
+import math
+import random
 import warnings
 from datetime import datetime, timezone, timedelta
 from scipy.stats import percentileofscore
@@ -24,10 +26,10 @@ SECTOR_ETFS = {
 DANJUAN_MAP = {
     "上证指数": "SH000001", "深证成指": "SZ399001", "沪深300": "SH000300",
     "全A指数": "SH000985", "科创50": "SH000688", "创业板指": "SZ399006",
-    "创业板50": "SZ399673", "创业板300": "SZ399012",
+    "创业板50": "SZ399673", "创业板300": "SZ399012", "科创100": "SH000698",
 }
 
-# 🌟 新增：年初基准PE（2026年1月2日），用于计算今年以来估值消化幅度
+# 🌟 年初基准PE（2026年1月2日），用于计算今年以来估值消化幅度
 YTD_START_PE = {
     "上证指数": 18.5, "深证成指": 27.6, "沪深300": 15.2,
     "全A指数": 21.5, "科创50": 95.0, "创业板指": 32.8,
@@ -56,6 +58,16 @@ MACRO_DATA = {
     "cme_hike_prob": "97.2%", "cme_date": "2026-11-26",
     "fed_median_rate": "3.8%", "fed_pce": "3.3%",
     "lpr_1y": "3.0%", "lpr_5y": "3.5%", "lpr_months": "12"
+}
+
+# ===== 策略配置：全部可调，代码里不写死任何结论 =====
+STRATEGY = {
+    # 买一填指数点数（不是 ETF 价格），单位：点
+    "targets": [("399006", "创业板指", 2184), ("000698", "科创100", 1354)],
+    "capital": 100, "first": 25, "step": 12.5,
+    "levels": 7, "gap": 0.15, "exit_mult": 1.4,
+    "pb_gate": 25,          # PB 分位 >= 此值则暂停加仓；None = 关闭
+    "sims": 1000, "months": 36,
 }
 # =========================================
 
@@ -89,8 +101,14 @@ def fetch_danjuan_valuations():
             code = item.get("index_code", "")
             pe = item.get("pe")
             pct = item.get("pe_percentile")
+            pb = item.get("pb")
+            pb_pct = item.get("pb_percentile")
             if pe and pe != 0 and pct is not None:
-                result[code] = {"pe": round(float(pe), 2), "pct": round(float(pct) * 100, 1)}
+                result[code] = {
+                    "pe": round(float(pe), 2), "pct": round(float(pct) * 100, 1),
+                    "pb": round(float(pb), 2) if pb else None,
+                    "pb_pct": round(float(pb_pct) * 100, 1) if pb_pct is not None else None,
+                }
     except Exception:
         pass
     return result
@@ -104,12 +122,14 @@ def get_progress_bar(pct):
     else: color = "#ff3b30"
     return f"<div style='background-color:#f2f2f7; border-radius:4px; height:6px; width:100%; margin-top:6px; margin-bottom:12px;'><div style='background-color:{color}; height:6px; border-radius:4px; width:{pct}%;'></div></div>"
 
-# 🌟 更新：计算今年以来PE变化
+# 🌟 更新：计算今年以来PE变化 + 增加 PB
 def get_valuation_html(name, dj_vals):
     val = dj_vals.get(DANJUAN_MAP.get(name, ""), {})
     pe = val.get('pe')
     pct = val.get('pct')
-    
+    pb = val.get('pb')
+    pb_pct = val.get('pb_pct')
+
     if pe is None or pct is None:
         fallback = FALLBACK_DATA.get(name, {})
         pe = fallback.get('pe', 'NA')
@@ -131,7 +151,11 @@ def get_valuation_html(name, dj_vals):
         except:
             pass
 
-    return f"<div style='font-size:14px; color:#2a2a2a;'>{name}：PE {pe}，分位 {pct} {note}{ytd_pe_change_html}</div>{get_progress_bar(pct)}"
+    pb_html = (f"<span style='font-size:12px; color:#666666; margin-left:8px;'>PB {pb}（分位 {pb_pct}）</span>"
+               if pb is not None else "")
+
+    return (f"<div style='font-size:14px; color:#2a2a2a;'>{name}：PE {pe}，分位 {pct} "
+            f"{note}{pb_html}{ytd_pe_change_html}</div>{get_progress_bar(pct)}")
 
 def get_stock_hist_percentile(code):
     try:
@@ -145,6 +169,78 @@ def get_stock_hist_percentile(code):
         return round(percentileofscore(df_10y['PE(TTM)'].astype(float), current_pe, kind="rank"), 1)
     except Exception:
         return "NA"
+
+# ===== 策略：指数月度序列 / 胜率 =====
+def _index_monthly(symbol):
+    try:
+        df = ak.index_zh_a_hist(symbol=symbol, period="monthly",
+                                start_date="20100101", end_date="20991231")
+        return [float(x) for x in df["收盘"].tolist()]
+    except Exception:
+        try:
+            prefix = "sz" if symbol.startswith("399") else "sh"
+            df = ak.stock_zh_index_daily(symbol=prefix + symbol)
+            return [float(x) for x in df["close"].tolist()][::21]
+        except Exception:
+            return []
+
+def _win_rate(buy1, start, rets, cfg):
+    """从当前点位出发，N 个月内涨到 买一×exit_mult 的模拟概率"""
+    lv = [buy1 * (1 - cfg["gap"]) ** i for i in range(cfg["levels"])]
+    random.seed(1)
+    win = 0
+    for _ in range(cfg["sims"]):
+        p = start
+        cash = cfg["capital"] - cfg["first"]
+        lots = [cfg["first"] / buy1] + [0.0] * (cfg["levels"] - 1)
+        filled = 1
+        for _m in range(cfg["months"]):
+            p *= math.exp(random.choice(rets))
+            while filled < cfg["levels"] and p <= lv[filled]:
+                a = min(cfg["step"], cash)
+                lots[filled] = a / lv[filled]
+                cash -= a
+                filled += 1
+            if p >= buy1 * cfg["exit_mult"]:
+                win += 1
+                break
+    return win / cfg["sims"]
+
+def build_strategy_card(dj_vals):
+    cfg = STRATEGY
+    rows = []
+    for code, name, buy1 in cfg["targets"]:
+        closes = _index_monthly(code)
+        if not closes or len(closes) < 24:
+            continue
+        start = closes[-1]
+        rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes))]
+        win = _win_rate(buy1, start, rets, cfg)
+
+        pb_pct = dj_vals.get(DANJUAN_MAP.get(name, ""), {}).get("pb_pct")
+        allow = pb_pct is None or pb_pct < cfg["pb_gate"]
+        gate = "可加仓" if allow else f"暂停加仓（闸门 {cfg['pb_gate']}）"
+        pb_txt = f"PB分位 {pb_pct} · {gate}" if pb_pct is not None else f"PB分位 NA · {gate}"
+
+        exit_pt = buy1 * cfg["exit_mult"]
+        color = "#34c759" if win >= 0.6 else ("#ff9500" if win >= 0.4 else "#ff3b30")
+        rows.append(
+            "<div style='display:flex; justify-content:space-between; align-items:center;"
+            " padding:10px 0; border-bottom:1px dashed #f2f2f7;'>"
+            f"<div><div style='font-size:14px; color:#2a2a2a; font-weight:600;'>{name}</div>"
+            f"<div style='font-size:11px; color:#8e8e93; margin-top:3px;'>"
+            f"买一 {buy1:,.0f} · 1.4线 {exit_pt:,.0f} · 现价 {start:,.0f} 点 · {pb_txt}</div></div>"
+            f"<div style='font-size:26px; font-weight:700; color:{color};'>{win * 100:.0f}%</div></div>")
+
+    if not rows:
+        return ""
+    return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px;"
+            " border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:6px;'>🎚️ 当前买点胜率</div>"
+            + "".join(rows) +
+            f"<div style='font-size:11px; color:#8e8e93; margin-top:8px;'>"
+            f"* {cfg['months']} 个月内从现价触及 1.4 线的模拟概率"
+            f"（{cfg['sims']} 次，档距 {cfg['gap'] * 100:.0f}%）</div></div>")
 
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
@@ -331,6 +427,9 @@ def build_report():
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位（含今年以来PE变动）</div>")
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
+
+    # 🌟 策略胜率卡片
+    html_lines.append(build_strategy_card(dj_vals))
 
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🏢 个股估值明细</div>")
     for name, info in STOCKS.items():
