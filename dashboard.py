@@ -27,11 +27,9 @@ DANJUAN_MAP = {
     "上证指数": "SH000001", "深证成指": "SZ399001", "沪深300": "SH000300",
     "全A指数": "SH000985", "科创50": "SH000688", "创业板指": "SZ399006",
     "创业板50": "SZ399673", "创业板300": "SZ399012", "科创100": "SH000698",
-    # ETF 名称 → 对应指数，用于取 PB 分位
     "创业板ETF": "SZ399006", "科创100ETF": "SH000698",
 }
 
-# 🌟 年初基准PE（2026年1月2日），用于计算今年以来估值消化幅度
 YTD_START_PE = {
     "上证指数": 18.5, "深证成指": 27.6, "沪深300": 15.2,
     "全A指数": 21.5, "科创50": 95.0, "创业板指": 32.8,
@@ -63,7 +61,6 @@ MACRO_DATA = {
 }
 
 # ===== 策略配置（ETF 阶梯）=====
-# ETF 是趋势锚点，个股弹性另算；回测序列用 ETF 前复权价，买一填成交价（元），None = 用现价
 STRATEGY = {
     "etfs": [
         ("159915", "创业板ETF", None),
@@ -73,7 +70,7 @@ STRATEGY = {
     ],
     "capital": 100, "first": 25, "step": 12.5,
     "levels": 7, "gap": 0.15, "exit_mult": 1.4,
-    "pb_gate": 25,          # PB 分位 >= 此值则暂停加仓；None = 关闭
+    "pb_gate": 25,
     "sims": 1000, "months": 36,
 }
 
@@ -82,8 +79,8 @@ STOCK_BT = {
     "etf": "159915", "etf_name": "创业板ETF",
     "pool": [("300750", "宁德时代"), ("300059", "东方财富"), ("300760", "迈瑞医疗"),
              ("300274", "阳光电源"), ("300308", "中际旭创"), ("300502", "新易盛")],
-    "dd_trigger": 0.15,      # ETF 从历史高点回撤 15% 以上才算深跌区间
-    "max_days": 120,         # 最长持有
+    "dd_trigger": 0.15,
+    "max_days": 120,
     "grid": [(0.20, 0.10), (0.10, 0.20), (0.30, 0.15)],
 }
 # =========================================
@@ -139,7 +136,6 @@ def get_progress_bar(pct):
     else: color = "#ff3b30"
     return f"<div style='background-color:#f2f2f7; border-radius:4px; height:6px; width:100%; margin-top:6px; margin-bottom:12px;'><div style='background-color:{color}; height:6px; border-radius:4px; width:{pct}%;'></div></div>"
 
-# 🌟 获取估值 HTML（包含今年以来PE变化 + PB）
 def get_valuation_html(name, dj_vals):
     val = dj_vals.get(DANJUAN_MAP.get(name, ""), {})
     pe = val.get('pe')
@@ -203,11 +199,10 @@ def _etf_monthly(code):
     if len(closes) < 22:
         return []
     monthly = closes[::21]
-    monthly[-1] = closes[-1]      # 最后一个点强制用最新收盘，避免滞后最多 20 个交易日
+    monthly[-1] = closes[-1]
     return monthly
 
 def _backtest(buy1, start, rets, cfg):
-    """返回 (胜率, 期望收益%, 10分位%)，收益为总资金口径"""
     lv = [buy1 * (1 - cfg["gap"]) ** i for i in range(cfg["levels"])]
     random.seed(1)
     pnl, win = [], 0
@@ -298,25 +293,55 @@ def build_strategy_card(dj_vals):
             + note + "</div>")
 
 # ===== 个股信号回测（不走定投）=====
+def _df_ohlc(df):
+    df = df.reset_index()
+    m = {str(c).lower(): c for c in df.columns}
+    dcol = m.get("date") or m.get("日期")
+    ccol = m.get("close") or m.get("收盘")
+    hcol = m.get("high") or m.get("最高")
+    lcol = m.get("low") or m.get("最低")
+    if not all([dcol, ccol, hcol, lcol]):
+        return [], [], [], []
+    return (df[dcol].astype(str).tolist(), df[ccol].astype(float).tolist(),
+            df[hcol].astype(float).tolist(), df[lcol].astype(float).tolist())
+
 def _etf_daily(code):
     try:
         df = ak.fund_etf_hist_em(symbol=code, period="daily", start_date="20100101",
                                  end_date="20991231", adjust="qfq")
         return df["日期"].astype(str).tolist(), df["收盘"].astype(float).tolist()
     except Exception:
-        return [], []
+        try:
+            prefix = "sz" if code.startswith("1") else "sh"
+            df = ak.fund_etf_hist_sina(symbol=prefix + code)
+            return df["date"].astype(str).tolist(), df["close"].astype(float).tolist()
+        except Exception:
+            return [], []
 
 def _stock_daily(code):
+    prefix = "sz" if code.startswith("3") else "sh"
     try:
         df = ak.stock_zh_a_hist(symbol=code, period="daily", start_date="20100101",
                                 end_date="20991231", adjust="qfq")
-        return (df["日期"].astype(str).tolist(), df["收盘"].astype(float).tolist(),
-                df["最高"].astype(float).tolist(), df["最低"].astype(float).tolist())
+        d, c, h, l = _df_ohlc(df)
+        if c:
+            return d, c, h, l
+    except Exception:
+        pass
+    try:
+        df = ak.stock_zh_a_daily(symbol=prefix + code, start_date="20100101",
+                                 end_date="20991231", adjust="qfq")
+        return _df_ohlc(df)
     except Exception:
         return [], [], [], []
 
+def _bt_status_card(msg):
+    return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px;"
+            " border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:6px;'>🎯 个股信号回测</div>"
+            f"<div style='font-size:12px; color:#ff9500; line-height:1.7;'>{msg}</div></div>")
+
 def _signals(closes, dd, ma=10):
-    """深跌区间里首次站上 10 日线 = 急跌停稳，才发信号"""
     n = len(closes)
     if n < ma + 3:
         return []
@@ -339,7 +364,7 @@ def _trade(c, h, l, i0, tp, sl, max_days):
     for k in range(1, max_days + 1):
         j = i0 + k
         if j >= n: break
-        if l[j] <= entry * (1 - sl):      # 同日双触发按止损算，保守
+        if l[j] <= entry * (1 - sl):
             return -sl
         if h[j] >= entry * (1 + tp):
             return tp
@@ -350,10 +375,12 @@ def build_stock_bt_card():
     cfg = STOCK_BT
     dates, closes = _etf_daily(cfg["etf"])
     if not closes or len(closes) < 300:
-        return ""
+        return _bt_status_card(f"ETF 日线没取到（{cfg['etf']}，只有 {len(closes)} 根）。"
+                               "东财和新浪两个源都失败，通常是网络或接口变动。")
     sig = _signals(closes, cfg["dd_trigger"])
     if not sig:
-        return ""
+        return _bt_status_card(f"ETF 日线 {len(closes)} 根已取到，但回撤超 "
+                               f"{cfg['dd_trigger']*100:.0f}% 后从未出现「站上 10 日线」的停稳信号。")
 
     data = {}
     for code, name in cfg["pool"]:
@@ -361,7 +388,8 @@ def build_stock_bt_card():
         if d:
             data[code] = (d, c, h, l)
     if not data:
-        return ""
+        return _bt_status_card(f"ETF 日线正常（{len(closes)} 根、{len(sig)} 次信号），"
+                               "但 6 只个股行情全部取不到——个股走的是东财/新浪，被挡的话会同时失败。")
 
     rows, primary_streak = [], None
     for tp, sl in cfg["grid"]:
@@ -403,7 +431,7 @@ def build_stock_bt_card():
             "</div>")
 
     if not rows:
-        return ""
+        return _bt_status_card("信号和个股都取到了，但按当前止盈止损参数没有产生任何成交样本。")
 
     head = ("<div style='display:flex; font-size:11px; color:#8e8e93; padding-bottom:6px;"
             " border-bottom:1px solid #e5e5ea;'>"
@@ -440,7 +468,7 @@ def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
     html = "<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
     html += "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:12px;'>🌐 宏观定价与中美AI映射验证</div>"
-    
+
     html += (
         f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0; border-bottom:1px dashed #f2f2f7;'>"
         f"🇺🇸 <b>美联储：加息定价已近乎充分</b>"
@@ -469,7 +497,7 @@ def build_macro_mapping_card(quotes, sector_etfs):
     semi_etf_change = quotes.get(sector_etfs["半导体"]["code"], {}).get("change", 0.0)
     zjxc_change = quotes.get("sz300308", {}).get("change", 0.0)
     xys_change = quotes.get("sz300502", {}).get("change", 0.0)
-    
+
     us_hw_avg = sum(us_changes[:4]) / 4 if len(us_changes) >= 4 else 0.0
 
     if us_hw_avg > 0 and ai_etf_change > 0:
@@ -498,3 +526,171 @@ def build_macro_mapping_card(quotes, sector_etfs):
 
 def build_hot_sector_card(hs300_change):
     try:
+        df = ak.stock_board_industry_name_em()
+        df = df[['板块名称', '涨跌幅', '换手率', '总市值']].copy()
+        df.columns = ['板块', '涨跌幅', '换手率', '总市值']
+        for col in ['涨跌幅', '换手率', '总市值']:
+            df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+        df['成交额'] = df['总市值'] * (df['换手率'] / 100)
+        total_amount = df['成交额'].sum()
+        df['成交额占比'] = df['成交额'] / total_amount if total_amount > 0 else 0
+        df['相对涨幅'] = df['涨跌幅'] - hs300_change
+        def minmax(series):
+            if series.max() == series.min(): return 50.0
+            return (series - series.min()) / (series.max() - series.min() + 1e-9) * 100
+        df['score_amount'] = minmax(df['成交额占比']) * 0.40
+        df['score_turnover'] = minmax(df['换手率']) * 0.35
+        df['score_change'] = minmax(df['相对涨幅']) * 0.25
+        df['总分'] = df['score_amount'] + df['score_turnover'] + df['score_change']
+        top10 = df.nlargest(10, '总分')
+        html = "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'>"
+        html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块（量·换手·涨幅）</div>"
+        for _, row in top10.iterrows():
+            color = "#ff3b30" if row['涨跌幅'] > 0 else ("#34c759" if row['涨跌幅'] < 0 else "#2a2a2a")
+            icon = "🔺" if row['涨跌幅'] > 0 else ("🔻" if row['涨跌幅'] < 0 else "➖")
+            html += (
+                f"<div style='font-size:14px; line-height:1.8; padding:6px 0; border-bottom:1px dashed #f2f2f7; color:#2a2a2a;'>"
+                f"<b>{row['板块']}</b>　热度 <b>{row['总分']:.0f}</b>　"
+                f"{icon} <span style='color:{color};font-weight:bold;'>{row['涨跌幅']:+.2f}%</span>　"
+                f"<span style='color:#666666; font-size:12px;'>成交占比 {row['成交额占比']*100:.1f}% | 换手率 {row['换手率']:.1f}%</span></div>"
+            )
+        html += "</div>"
+        return html
+    except Exception:
+        try:
+            df = ak.stock_board_industry_summary_ths()
+            df = df[['板块', '涨跌幅', '总成交额']].copy()
+            df['涨跌幅'] = pd.to_numeric(df['涨跌幅'], errors='coerce').fillna(0)
+            df['总成交额'] = pd.to_numeric(df['总成交额'], errors='coerce').fillna(0)
+            total_amount = df['总成交额'].sum()
+            df['成交额占比'] = df['总成交额'] / total_amount
+            df['相对涨幅'] = df['涨跌幅'] - hs300_change
+            def minmax(series):
+                if series.max() == series.min(): return 50.0
+                return (series - series.min()) / (series.max() - series.min() + 1e-9) * 100
+            df['总分'] = minmax(df['成交额占比']) * 0.60 + minmax(df['相对涨幅']) * 0.40
+            top10 = df.nlargest(10, '总分')
+            html = "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'>"
+            html += "<div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块（量·涨幅）</div>"
+            for _, row in top10.iterrows():
+                color = "#ff3b30" if row['涨跌幅'] > 0 else ("#34c759" if row['涨跌幅'] < 0 else "#2a2a2a")
+                icon = "🔺" if row['涨跌幅'] > 0 else ("🔻" if row['涨跌幅'] < 0 else "➖")
+                html += (
+                    f"<div style='font-size:14px; line-height:1.8; padding:6px 0; border-bottom:1px dashed #f2f2f7; color:#2a2a2a;'>"
+                    f"<b>{row['板块']}</b>　热度 <b>{row['总分']:.0f}</b>　"
+                    f"{icon} <span style='color:{color};font-weight:bold;'>{row['涨跌幅']:+.2f}%</span>　"
+                    f"<span style='color:#666666; font-size:12px;'>成交占比 {row['成交额占比']*100:.1f}%</span></div>"
+                )
+            html += "</div>"
+            return html
+        except Exception:
+            return "<div style='background-color:#ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;'><div style='font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;'>🔥 热门行业板块</div><div style='color:#ff3b30; font-size:14px;'>由于海外网络限制，无法获取行业板块数据。</div></div>"
+
+def build_report():
+    html_lines = []
+    all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()] + list(US_AI_CODES.values())
+    quotes = fetch_tencent_quotes(all_codes)
+    dj_vals = fetch_danjuan_valuations()
+
+    bj_time = datetime.now(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')
+
+    html_lines.append("<div style='background-color:#f2f2f7; padding: 12px; font-family: -apple-system, sans-serif;'>")
+    html_lines.append(f"<div style='text-align:center; font-size:12px; color:#8e8e93; margin-bottom:10px;'>数据更新时间：{bj_time} (每15分钟自动更新)</div>")
+
+    card_style = "background-color: #ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;"
+    title_style = "font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;"
+
+    html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>📊 核心宽基表现</div>")
+    broad_names = ["上证指数", "深证成指", "沪深300", "全A指数", "科创50", "创业板指", "创业板50", "创业板300"]
+    for name in broad_names:
+        change = quotes.get(INDEX_SPOT_MAP[name], {}).get("change", 0.0)
+        icon = "🔺" if change > 0 else ("🔻" if change < 0 else "➖")
+        color = "#ff3b30" if change > 0 else ("#34c759" if change < 0 else "#2a2a2a")
+        html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：{icon} <span style='color:{color};font-weight:bold;'>{change:+.2f}%</span></div>")
+    html_lines.append("</div>")
+
+    html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🎯 核心权重股影响归因</div>")
+    drag_list, pull_list, detail_html = [], [], []
+    for name, info in STOCKS.items():
+        change = quotes.get(info["code"], {}).get("change", 0.0)
+        contribution = round(change * (info["weight"] / 100), 2)
+        if contribution > 0.05: pull_list.append((name, contribution))
+        elif contribution < -0.05: drag_list.append((name, contribution))
+        suffix = " <span style='background:#ffe5e5; color:#ff3b30; font-size:10px; padding:2px 6px; border-radius:4px;'>估值偏高</span>" if name in ["中际旭创", "新易盛"] else ""
+        color = "#ff3b30" if change > 0 else ("#34c759" if change < 0 else "#2a2a2a")
+        action_text = f"拉升 <span style='color:{color};'>{contribution:+.2f}%</span>" if contribution > 0.05 else (f"拖累 <span style='color:{color};'>{contribution:+.2f}%</span>" if contribution < -0.05 else f"影响微弱 ({contribution:+.2f}%)")
+        detail_html.append(f"<div style='font-size:14px; line-height:1.8; padding:6px 0; border-bottom:1px dashed #f2f2f7; color:#2a2a2a;'><b>{name}</b>：涨跌 <span style='color:{color};'>{change:+.2f}%</span>，权重 {info['weight']}%，{action_text}{suffix}</div>")
+
+    drag_list.sort(key=lambda x: x[1]); pull_list.sort(key=lambda x: x[1], reverse=True)
+    if pull_list: html_lines.append(f"<div style='background:#ffe5e5; padding:10px; margin-bottom:8px; border-radius:8px; font-weight:bold; color:#ff3b30;'>🚀 拉升主力：{'，'.join([f'{x[0]}(+{x[1]}%)' for x in pull_list[:2]])}</div>")
+    if drag_list: html_lines.append(f"<div style='background:#e5f8ea; padding:10px; margin-bottom:8px; border-radius:8px; font-weight:bold; color:#34c759;'>🚨 砸盘主力：{'，'.join([f'{x[0]}({x[1]}%)' for x in drag_list[:2]])}</div>")
+    if not pull_list and not drag_list: html_lines.append("<div style='background:#f2f2f7; padding:10px; margin-bottom:8px; border-radius:8px; font-weight:bold; color:#666666;'>⚖️ 核心权重股基本按兵不动</div>")
+    html_lines.extend(detail_html)
+    html_lines.append("</div>")
+
+    html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🧩 细分赛道贡献拆分（估算）</div>")
+    cyb_change = quotes.get("sz159915", {}).get("change", 0.0)
+    sector_total = 0.0
+    for sector, cfg in SECTOR_ETFS.items():
+        etf_change = quotes.get(cfg["code"], {}).get("change", 0.0)
+        contrib = round(etf_change * (cfg["weight"] / 100), 2)
+        sector_total += contrib
+        color = "#ff3b30" if contrib > 0 else ("#34c759" if contrib < 0 else "#2a2a2a")
+        icon = "🔺" if contrib > 0 else ("🔻" if contrib < 0 else "➖")
+        html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{sector}：{icon} <span style='color:{color};font-weight:bold;'>{contrib:+.2f}%</span><span style='color:#666666; font-size:11px;'> (ETF {etf_change:+.2f}% × 权重{cfg['weight']}%)</span></div>")
+    other = round(cyb_change - sector_total, 2)
+    other_color = "#ff3b30" if other > 0 else ("#34c759" if other < 0 else "#2a2a2a")
+    html_lines.append(f"<div style='margin-top:8px; padding-top:8px; border-top:1px dashed #e5e5ea; font-size:14px; color:#2a2a2a;'>长尾/其他成分：{'🔺' if other > 0 else ('🔻' if other < 0 else '➖')} <span style='color:{other_color}; font-weight:bold;'>{other:+.2f}%</span></div>")
+    html_lines.append("</div>")
+
+    hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
+    html_lines.append(build_hot_sector_card(hs300_change))
+
+    html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位（含今年以来PE变动）</div>")
+    for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
+    html_lines.append("</div>")
+
+    html_lines.append(build_strategy_card(dj_vals))
+    html_lines.append(build_stock_bt_card())
+
+    html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🏢 个股估值明细</div>")
+    for name, info in STOCKS.items():
+        pe = quotes.get(info["code"], {}).get("pe", "NA")
+        hist_pct = get_stock_hist_percentile(info["code"])
+        try:
+            if float(pe) < 0: pe = "亏损"
+        except: pass
+        html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：PE <b>{pe}</b>，历史分位 <b>{hist_pct}</b></div>")
+    html_lines.append("</div>")
+
+    html_lines.append(build_macro_mapping_card(quotes, SECTOR_ETFS))
+
+    html_lines.append("<div style='font-size: 11px; color: #666666; text-align: center; margin-top: 10px;'>风险提示：数据为复盘口径，不构成投资建议。投资需谨慎。</div>")
+    html_lines.append("</div>")
+    return "".join(html_lines)
+
+def save_html(report_html):
+    full_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    <meta http-equiv="refresh" content="300">
+    <title>全市场复盘面板</title>
+    <style>body {{ margin: 0; background-color: #f2f2f7; }}</style>
+</head>
+<body>
+    {report_html}
+</body>
+</html>"""
+
+    with open("index.html", "w", encoding="utf-8") as f:
+        f.write(full_html)
+
+if __name__ == "__main__":
+    report = build_report()
+    save_html(report)
+    print("网页生成完毕：index.html")
