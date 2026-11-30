@@ -166,6 +166,15 @@ def get_valuation_html(name, dj_vals):
     pb_html = (f"<span style='font-size:12px; color:#666666; margin-left:8px;'>PB {pb}（分位 {pb_pct}）</span>"
                if pb is not None else "")
 
+    try:
+        pv = float(pct)
+        if pv < 10:
+            note += " " + _badge("极低", "#34c759")
+        elif pv > 90:
+            note += " " + _badge("偏高", "#ff3b30")
+    except Exception:
+        pass
+
     return (f"<div style='font-size:14px; color:#2a2a2a;'>{name}：PE {pe}，分位 {pct} "
             f"{note}{pb_html}{ytd_pe_change_html}</div>{get_progress_bar(pct)}")
 
@@ -465,6 +474,192 @@ def build_stock_bt_card():
             f"最大连亏 {primary_streak} 笔</div>"
             + head + "".join(rows) + note + "</div>")
 
+# ===== 板块火候（本地跑用东财板块接口，云端可能被挡）=====
+SECTOR_FIRE = [
+    {"code": "BK1331", "name": "数字芯片设计", "ai": 1, "profit": None, "f27": None},
+    {"code": "BK1329", "name": "集成电路制造", "ai": 1, "profit": None, "f27": None},
+    {"code": "BK1328", "name": "集成电路封测", "ai": 1, "profit": 0.77, "f27": None},
+    {"code": "BK1326", "name": "半导体设备",   "ai": 0, "profit": None, "f27": None},
+    {"code": "BK1325", "name": "半导体材料",   "ai": 0, "profit": None, "f27": None},
+]
+
+_PERIODS = ["20250331", "20250630", "20250930", "20251231", "20260331", "20260630", "20260930"]
+_FIN_CACHE = {}
+_SEC_CACHE = {}
+
+def _badge(text, color):
+    return (f"<span style='display:inline-block;background:{color}1a;color:{color};"
+            f"font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;'>{text}</span>")
+
+def _bar(pct, color, h=7):
+    pct = max(0, min(100, pct))
+    return (f"<div style='background:#f2f2f7;border-radius:4px;height:{h}px;width:100%;margin:6px 0;'>"
+            f"<div style='background:{color};height:{h}px;border-radius:4px;width:{pct:.0f}%;'></div></div>")
+
+def _board_monthly(code):
+    url = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+    params = {"secid": "90." + code, "fields1": "f1,f2,f3", "fields2": "f51,f53,f57",
+              "klt": "103", "fqt": "1", "beg": "20240101", "end": "20500101"}
+    try:
+        r = requests.get(url, params=params, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        ks = r.json()["data"]["klines"]
+        out = []
+        for k in ks:
+            p = k.split(",")
+            out.append((p[0], float(p[1]), float(p[2])))
+        return out
+    except Exception:
+        return []
+
+def _fin_table(period):
+    """某一报告期全市场归母净利润：{代码: 元}"""
+    if period in _FIN_CACHE:
+        return _FIN_CACHE[period]
+    t = {}
+    try:
+        df = ak.stock_yjbb_em(date=period)
+        col = "净利润-净利润"
+        if col in df.columns:
+            for _, r in df.iterrows():
+                try:
+                    t[str(r["股票代码"])] = float(r[col])
+                except Exception:
+                    continue
+    except Exception:
+        t = {}
+    _FIN_CACHE[period] = t
+    return t
+
+def _board_finance(name):
+    """返回该板块最近 7 个单季净利（亿元），失败返回 None"""
+    if name in _SEC_CACHE:
+        return _SEC_CACHE[name]
+    res = None
+    try:
+        cons = ak.stock_board_industry_cons_em(symbol=name)
+        codes = set(cons["代码"].astype(str).tolist())
+        cum = []
+        for p in _PERIODS:
+            t = _fin_table(p)
+            if not t:
+                cum = []
+                break
+            cum.append(sum(t.get(c, 0.0) for c in codes))
+        if len(cum) == len(_PERIODS):
+            q = []
+            for i, p in enumerate(_PERIODS):
+                q.append(cum[i] if p.endswith("0331") else cum[i] - cum[i - 1])
+            res = [x / 1e8 for x in q]
+    except Exception:
+        res = None
+    _SEC_CACHE[name] = res
+    return res
+
+def build_sector_card():
+    items = []
+    for s in SECTOR_FIRE:
+        rows = _board_monthly(s["code"])
+        if len(rows) < 10:
+            continue
+        dates = [r[0] for r in rows]
+        close = [r[1] for r in rows]
+        amt = [r[2] for r in rows]
+        peak_i = max(range(len(close)), key=lambda i: close[i])
+        base_i = 0
+        for i, d in enumerate(dates):
+            if d.startswith("2025-12"):
+                base_i = i
+        d_peak = close[-1] / close[peak_i] - 1
+        d_year = close[-1] / close[base_i] - 1
+        mx = max(amt)
+        vol = amt[-1] / mx if mx else 1
+        pe = None
+        if s["profit"] is not None:
+            pe = (1 + d_peak) / (1 + s["profit"]) - 1
+        ok = [vol <= 0.30, d_year <= 0]
+        if pe is not None:
+            ok.append(pe <= -0.55)
+        items.append({"name": s["name"], "ai": s["ai"], "d_peak": d_peak,
+                      "d_year": d_year, "vol": vol, "pe": pe,
+                      "hit": sum(ok), "all": len(ok),
+                      "fin": _board_finance(s["name"]), "f27": s.get("f27")})
+
+    if not items:
+        return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;"
+                "border:1px solid #e5e5ea;'>"
+                "<div style='font-size:15px;font-weight:600;color:#1a1a1a;margin-bottom:6px;'>🧭 板块火候</div>"
+                "<div style='font-size:12px;color:#ff9500;line-height:1.7;'>"
+                "板块接口没取到（东财，海外 IP 常被挡）。本地跑可以正常显示。</div></div>")
+
+    def cell(txt, color="#2a2a2a", w=54, size=12, bold=False):
+        return (f"<div style='width:{w}px;text-align:right;font-size:{size}px;color:{color};"
+                f"font-weight:{700 if bold else 400};'>{txt}</div>")
+
+    head = ("<div style='display:flex;align-items:center;padding-bottom:6px;"
+            "border-bottom:1px solid #e5e5ea;'>"
+            "<div style='flex:1;font-size:10px;color:#8e8e93;'>板块（·AI）</div>"
+            + cell("缩量", "#8e8e93", size=10) + cell("距峰", "#8e8e93", size=10)
+            + cell("年初", "#8e8e93", size=10) + cell("估值", "#8e8e93", size=10)
+            + cell("达", "#8e8e93", w=34, size=10) + "</div>")
+
+    body = ""
+    for it in items:
+        c_vol = "#34c759" if it["vol"] <= 0.30 else "#8e8e93"
+        c_year = "#34c759" if it["d_year"] <= 0 else "#ff3b30"
+        pe_txt = f"{it['pe']*100:.0f}%" if it["pe"] is not None else "—"
+        c_pe = "#34c759" if (it["pe"] is not None and it["pe"] <= -0.55) else "#8e8e93"
+        if it["hit"] == it["all"]:
+            c_hit = "#34c759"
+        elif it["hit"] >= it["all"] - 1:
+            c_hit = "#ff9500"
+        else:
+            c_hit = "#ff3b30"
+        nm = it["name"] + ("·AI" if it["ai"] else "")
+
+        q = it["fin"]
+        if q and len(q) >= 5:
+            last = q[-4:]
+            mom = [last[i] / last[i - 1] - 1 for i in range(1, 4) if last[i - 1] > 0]
+            up = sum(1 for i in range(1, len(mom)) if mom[i] > mom[i - 1])
+            if mom[-1] > 0 and up >= 1:
+                mc = "#ff3b30"
+            elif mom[-1] > 0:
+                mc = "#ff9500"
+            else:
+                mc = "#34c759"
+            vals = "→".join(f"{v:.0f}" for v in last)
+            moms = "→".join(f"{m*100:+.0f}%" for m in mom)
+            f27 = it["f27"]
+            f27_txt = f"　明年 {f27*100:+.0f}%" if f27 is not None else ""
+            fin_line = (f"<div style='font-size:10px;color:#8e8e93;padding:2px 0 7px 0;'>"
+                        f"单季净利 {vals}亿　环比 <b style='color:{mc};'>{moms}</b>{f27_txt}</div>")
+        else:
+            fin_line = ("<div style='font-size:10px;color:#8e8e93;padding:2px 0 7px 0;'>"
+                        "单季净利 —（成分财务没取到）</div>")
+
+        body += ("<div style='border-bottom:1px dashed #f2f2f7;'>"
+                 "<div style='display:flex;align-items:center;padding:8px 0 0 0;'>"
+                 f"<div style='flex:1;font-size:12px;color:#2a2a2a;"
+                 f"font-weight:{600 if it['ai'] else 400};'>{nm}</div>"
+                 + cell(f"{it['vol']*100:.0f}%", c_vol)
+                 + cell(f"{it['d_peak']*100:.0f}%")
+                 + cell(f"{it['d_year']*100:+.0f}%", c_year)
+                 + cell(pe_txt, c_pe)
+                 + cell(f"{it['hit']}/{it['all']}", c_hit, w=34, bold=True)
+                 + "</div>" + fin_line + "</div>")
+
+    best = max(items, key=lambda x: (x["hit"] / x["all"], -x["d_year"]))
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;"
+            "border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🧭 板块火候 · 半导体细分</div>"
+            f"<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
+            f"最接近达标：<b style='color:#2a2a2a;'>{best['name']}</b>（{best['hit']}/{best['all']}）</div>"
+            + head + body +
+            "<div style='font-size:11px;color:#8e8e93;line-height:1.8;margin-top:10px;'>"
+            "缩量≤30% / 年初≤0 / 估值≤−55%（估值＝价格跌幅÷盈利增速，仅填 profit 的可算）<br>"
+            "单季净利＝成分股单季合计（累计相减），环比＝本季÷上季−1，看的是加速还是减速<br>"
+            "明年预期手填 SECTOR_FIRE 的 f27（0.25 表示 +25%）</div></div>")
+
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
     html = "<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px; border:1px solid #e5e5ea;'>"
@@ -607,7 +802,11 @@ def build_report():
         change = quotes.get(INDEX_SPOT_MAP[name], {}).get("change", 0.0)
         icon = "🔺" if change > 0 else ("🔻" if change < 0 else "➖")
         color = "#ff3b30" if change > 0 else ("#34c759" if change < 0 else "#2a2a2a")
-        html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：{icon} <span style='color:{color};font-weight:bold;'>{change:+.2f}%</span></div>")
+        big = abs(change) >= 5
+        fs = "17px" if big else "14px"
+        fw = "700" if big else "600"
+        bg = "background:#fff5f5;border-radius:6px;padding:4px 6px;margin:2px 0;" if big else "padding:4px 0;"
+        html_lines.append(f"<div style='font-size:{fs}; line-height:1.7; {bg} color:#2a2a2a;'>{name}：{icon} <span style='color:{color};font-weight:{fw};'>{change:+.2f}%</span></div>")
     html_lines.append("</div>")
 
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🎯 核心权重股影响归因</div>")
@@ -651,6 +850,7 @@ def build_report():
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
 
+    html_lines.append(build_sector_card())
     html_lines.append(build_strategy_card(dj_vals))
     html_lines.append(build_stock_bt_card())
 
