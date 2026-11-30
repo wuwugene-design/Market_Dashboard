@@ -476,11 +476,12 @@ def build_stock_bt_card():
 
 # ===== 板块火候（本地跑用东财板块接口，云端可能被挡）=====
 SECTOR_FIRE = [
-    {"code": "BK1331", "name": "数字芯片设计", "ai": 1, "profit": None, "f27": None},
-    {"code": "BK1329", "name": "集成电路制造", "ai": 1, "profit": None, "f27": None},
-    {"code": "BK1328", "name": "集成电路封测", "ai": 1, "profit": 0.77, "f27": None},
-    {"code": "BK1326", "name": "半导体设备",   "ai": 0, "profit": None, "f27": None},
-    {"code": "BK1325", "name": "半导体材料",   "ai": 0, "profit": None, "f27": None},
+    {"code": "BK1331", "name": "数字芯片设计", "grp": "半导体", "ai": 1, "profit": None, "f27": None},
+    {"code": "BK1329", "name": "集成电路制造", "grp": "半导体", "ai": 1, "profit": None, "f27": None},
+    {"code": "BK1328", "name": "集成电路封测", "grp": "半导体", "ai": 1, "profit": 0.77, "f27": None},
+    {"code": "BK1326", "name": "半导体设备",   "grp": "半导体", "ai": 0, "profit": None, "f27": None},
+    {"code": "BK1325", "name": "半导体材料",   "grp": "半导体", "ai": 0, "profit": None, "f27": None},
+    {"code": "BK1237", "name": "自动化设备",   "grp": "机器人", "ai": 1, "profit": None, "f27": None},
 ]
 
 _PERIODS = ["20250331", "20250630", "20250930", "20251231", "20260331", "20260630", "20260930"]
@@ -579,8 +580,8 @@ def build_sector_card():
         ok = [vol <= 0.30, d_year <= 0]
         if pe is not None:
             ok.append(pe <= -0.55)
-        items.append({"name": s["name"], "ai": s["ai"], "d_peak": d_peak,
-                      "d_year": d_year, "vol": vol, "pe": pe,
+        items.append({"name": s["name"], "grp": s.get("grp", ""), "ai": s["ai"],
+                      "d_peak": d_peak, "d_year": d_year, "vol": vol, "pe": pe,
                       "hit": sum(ok), "all": len(ok),
                       "fin": _board_finance(s["name"]), "f27": s.get("f27")})
 
@@ -603,7 +604,13 @@ def build_sector_card():
             + cell("达", "#8e8e93", w=34, size=10) + "</div>")
 
     body = ""
+    prev_grp = None
     for it in items:
+        if it["grp"] and it["grp"] != prev_grp:
+            body += (f"<div style='font-size:10px;color:#8e8e93;letter-spacing:1px;"
+                     f"padding:9px 0 1px;'>{it['grp']}</div>")
+            prev_grp = it["grp"]
+
         c_vol = "#34c759" if it["vol"] <= 0.30 else "#8e8e93"
         c_year = "#34c759" if it["d_year"] <= 0 else "#ff3b30"
         pe_txt = f"{it['pe']*100:.0f}%" if it["pe"] is not None else "—"
@@ -638,7 +645,7 @@ def build_sector_card():
                         "单季净利 —（成分财务没取到）</div>")
 
         body += ("<div style='border-bottom:1px dashed #f2f2f7;'>"
-                 "<div style='display:flex;align-items:center;padding:8px 0 0 0;'>"
+                 "<div style='display:flex;align-items:center;padding:7px 0 0 0;'>"
                  f"<div style='flex:1;font-size:12px;color:#2a2a2a;"
                  f"font-weight:{600 if it['ai'] else 400};'>{nm}</div>"
                  + cell(f"{it['vol']*100:.0f}%", c_vol)
@@ -651,7 +658,7 @@ def build_sector_card():
     best = max(items, key=lambda x: (x["hit"] / x["all"], -x["d_year"]))
     return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;"
             "border:1px solid #e5e5ea;'>"
-            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🧭 板块火候 · 半导体细分</div>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🧭 板块火候 · AI 链</div>"
             f"<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
             f"最接近达标：<b style='color:#2a2a2a;'>{best['name']}</b>（{best['hit']}/{best['all']}）</div>"
             + head + body +
