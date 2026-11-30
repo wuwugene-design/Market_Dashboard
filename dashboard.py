@@ -401,7 +401,7 @@ def build_stock_bt_card():
         return _bt_status_card(f"ETF 日线正常（{len(closes)} 根、{len(sig)} 次信号），"
                                "但 6 只个股行情全部取不到——腾讯、东财、新浪三个源都失败。")
 
-    rows, primary_streak = [], None
+    res, primary_streak = [], None
     for tp, sl in cfg["grid"]:
         trades = []
         for code, (d2, c2, h2, l2) in data.items():
@@ -428,15 +428,25 @@ def build_stock_bt_card():
             best = max(best, streak)
         if primary_streak is None:
             primary_streak = best
+        res.append({"tp": tp, "sl": sl, "n": n, "wr": wr,
+                    "pl": (aw / al) if al else 0.0, "exp": exp})
+
+    rows = []
+    best_i = max(range(len(res)), key=lambda i: res[i]["exp"]) if res else -1
+    n_trades = res[0]["n"] if res else 0
+    for i, r in enumerate(res):
+        wr, exp = r["wr"], r["exp"]
         wcolor = "#34c759" if wr >= 0.6 else ("#ff9500" if wr >= 0.4 else "#ff3b30")
         ecolor = "#ff3b30" if exp > 0 else "#34c759"
+        hi = (i == best_i and len(res) > 1)
+        bg = "background:#fff9ec;border-left:3px solid #ff9500;padding-left:6px;" if hi else ""
         rows.append(
             "<div style='display:flex; align-items:center; font-size:13px; padding:8px 0;"
-            " border-bottom:1px dashed #f2f2f7;'>"
-            f"<div style='width:104px; color:#2a2a2a;'>+{tp*100:.0f}% / -{sl*100:.0f}%</div>"
-            f"<div style='width:52px; text-align:right; color:#8e8e93;'>{n}</div>"
+            f" {bg} border-bottom:1px dashed #f2f2f7;'>"
+            f"<div style='width:104px; color:#2a2a2a;'>+{r['tp']*100:.0f}% / -{r['sl']*100:.0f}%</div>"
+            f"<div style='width:52px; text-align:right; color:#8e8e93;'>{r['n']}</div>"
             f"<div style='width:56px; text-align:right; font-weight:700; color:{wcolor};'>{wr*100:.0f}%</div>"
-            f"<div style='width:60px; text-align:right; color:#2a2a2a;'>{aw/al:.2f}</div>"
+            f"<div style='width:60px; text-align:right; color:#2a2a2a;'>{r['pl']:.2f}</div>"
             f"<div style='width:70px; text-align:right; font-weight:600; color:{ecolor};'>{exp*100:+.2f}%</div>"
             "</div>")
 
@@ -465,14 +475,22 @@ def build_stock_bt_card():
         "所以胜率不能单独看，要和盈亏比、期望一起看。"
         "</div>")
 
+    if res:
+        b = res[best_i]
+        best_line = (f"<div style='font-size:11px; color:#ff9500; margin-top:8px; line-height:1.7;'>"
+                     f"期望最高：+{b['tp']*100:.0f}% / -{b['sl']*100:.0f}%"
+                     f"（每笔 {b['exp']*100:+.2f}%），已用浅黄底标出</div>")
+    else:
+        best_line = ""
+
     return ("<div style='background:#fff; border-radius:12px; padding:16px; margin-bottom:12px;"
             " border:1px solid #e5e5ea;'>"
             "<div style='font-size:15px; font-weight:600; color:#1a1a1a; margin-bottom:6px;'>🎯 个股信号回测</div>"
             f"<div style='font-size:11px; color:#8e8e93; margin-bottom:8px;'>"
             f"{cfg['etf_name']} 回撤超 {cfg['dd_trigger']*100:.0f}% 后首次站上 10 日线 · "
-            f"{len(data)} 只个股 · 最长持有 {cfg['max_days']} 日 · 共 {len(sig)} 次信号 · "
-            f"最大连亏 {primary_streak} 笔</div>"
-            + head + "".join(rows) + note + "</div>")
+            f"{len(data)} 只个股 · 共 {len(sig)} 次信号 · 套到个股后有效成交 {n_trades} 笔 · "
+            f"最长持有 {cfg['max_days']} 日 · 最大连亏 {primary_streak} 笔</div>"
+            + head + "".join(rows) + best_line + note + "</div>")
 
 # ===== 板块火候（本地跑用东财板块接口，云端可能被挡）=====
 SECTOR_FIRE = [
@@ -485,8 +503,10 @@ SECTOR_FIRE = [
 ]
 
 _PERIODS = ["20250331", "20250630", "20250930", "20251231", "20260331", "20260630", "20260930"]
+_ANNUAL = ["20211231", "20221231", "20231231", "20241231", "20251231"]
 _FIN_CACHE = {}
 _SEC_CACHE = {}
+_SPOT = {}
 
 def _badge(text, color):
     return (f"<span style='display:inline-block;background:{color}1a;color:{color};"
@@ -500,7 +520,7 @@ def _bar(pct, color, h=7):
 def _board_monthly(code):
     url = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
     params = {"secid": "90." + code, "fields1": "f1,f2,f3", "fields2": "f51,f53,f57",
-              "klt": "103", "fqt": "1", "beg": "20240101", "end": "20500101"}
+              "klt": "103", "fqt": "1", "beg": "20200101", "end": "20500101"}
     try:
         r = requests.get(url, params=params, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
         ks = r.json()["data"]["klines"]
@@ -512,56 +532,162 @@ def _board_monthly(code):
     except Exception:
         return []
 
+def _board_spot():
+    """板块当前 PE 与总市值：{code: (pe, 市值)}"""
+    if _SPOT:
+        return _SPOT
+    try:
+        url = "https://push2.eastmoney.com/api/qt/clist/get"
+        params = {"pn": 1, "pz": 500, "po": 1, "np": 1, "fltt": 2, "invt": 2,
+                  "fid": "f6", "fs": "m:90+t:2", "fields": "f12,f9,f20"}
+        r = requests.get(url, params=params, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+        for it in r.json()["data"]["diff"]:
+            try:
+                _SPOT[it["f12"]] = (float(it.get("f9") or 0), float(it.get("f20") or 0))
+            except Exception:
+                continue
+    except Exception:
+        _SPOT = {}
+    return _SPOT
+
 def _fin_table(period):
-    """某一报告期全市场归母净利润：{代码: 元}"""
+    """某一报告期全市场：{代码: (净利, 营收, 毛利率)}"""
     if period in _FIN_CACHE:
         return _FIN_CACHE[period]
     t = {}
     try:
         df = ak.stock_yjbb_em(date=period)
-        col = "净利润-净利润"
-        if col in df.columns:
-            for _, r in df.iterrows():
-                try:
-                    t[str(r["股票代码"])] = float(r[col])
-                except Exception:
-                    continue
+        for _, r in df.iterrows():
+            code = str(r["股票代码"])
+            try:
+                net = float(r["净利润-净利润"])
+            except Exception:
+                net = 0.0
+            try:
+                rev = float(r["营业总收入-营业总收入"])
+            except Exception:
+                rev = 0.0
+            try:
+                gm = float(r["销售毛利率"])
+            except Exception:
+                gm = None
+            t[code] = (net, rev, gm)
     except Exception:
         t = {}
     _FIN_CACHE[period] = t
     return t
 
-def _board_finance(name):
-    """返回该板块最近 7 个单季净利（亿元），失败返回 None"""
+def _board_fin(code, name):
+    """板块财务：单季净利序列、毛利率及同比、TTM 净利"""
     if name in _SEC_CACHE:
         return _SEC_CACHE[name]
     res = None
     try:
         cons = ak.stock_board_industry_cons_em(symbol=name)
         codes = set(cons["代码"].astype(str).tolist())
-        cum = []
+
+        cum, rev9, gm9 = [], 0.0, []
+        ok = True
         for p in _PERIODS:
             t = _fin_table(p)
             if not t:
-                cum = []
+                ok = False
                 break
-            cum.append(sum(t.get(c, 0.0) for c in codes))
-        if len(cum) == len(_PERIODS):
-            q = []
-            for i, p in enumerate(_PERIODS):
-                q.append(cum[i] if p.endswith("0331") else cum[i] - cum[i - 1])
-            res = [x / 1e8 for x in q]
+            cum.append(sum(t[c][0] for c in codes if c in t))
+            if p == "20260930":
+                for c in codes:
+                    if c in t and t[c][2] is not None and t[c][1] > 0:
+                        rev9 += t[c][1]
+                        gm9.append((t[c][2], t[c][1]))
+        if not ok or len(cum) != len(_PERIODS):
+            _SEC_CACHE[name] = None
+            return None
+
+        q = []
+        for i, p in enumerate(_PERIODS):
+            q.append(cum[i] if p.endswith("0331") else cum[i] - cum[i - 1])
+
+        gm_now = (sum(g * rv for g, rv in gm9) / rev9) if rev9 > 0 else None
+
+        t_prev = _fin_table("20250930")
+        rev9p, gm9p = 0.0, []
+        for c in codes:
+            if c in t_prev and t_prev[c][2] is not None and t_prev[c][1] > 0:
+                rev9p += t_prev[c][1]
+                gm9p.append((t_prev[c][2], t_prev[c][1]))
+        gm_prev = (sum(g * rv for g, rv in gm9p) / rev9p) if rev9p > 0 else None
+
+        res = {"q": [x / 1e8 for x in q],
+               "cum": [x / 1e8 for x in cum],
+               "gm": gm_now, "gm_prev": gm_prev}
     except Exception:
         res = None
     _SEC_CACHE[name] = res
     return res
 
+def _pe_info(code, name, rows):
+    """当前 PE 与其在 2021-2025 年末切片中的分位"""
+    spot = _board_spot().get(code)
+    if not spot or spot[0] <= 0 or spot[1] <= 0:
+        return None
+    pe_now, mkt_now = spot[0], spot[1]
+    fin = _board_fin(code, name)
+    series = []
+    if fin:
+        cons_net = {}
+        try:
+            cons = ak.stock_board_industry_cons_em(symbol=name)
+            codes = set(cons["代码"].astype(str).tolist())
+            for y in _ANNUAL:
+                t = _fin_table(y)
+                if not t:
+                    continue
+                cons_net[y] = sum(t[c][0] for c in codes if c in t)
+        except Exception:
+            cons_net = {}
+        close_now = rows[-1][1]
+        for y, net in cons_net.items():
+            if net <= 0:
+                continue
+            ds = y[:4] + "-12-31"
+            cy = None
+            for d, c, _a in rows:
+                if d <= ds:
+                    cy = c
+            if not cy:
+                continue
+            series.append(mkt_now * (cy / close_now) / net)
+    if not series:
+        return {"pe": pe_now, "pct": None}
+    below = sum(1 for v in series if v < pe_now)
+    return {"pe": pe_now, "pct": below / len(series) * 100}
+
+def _rotation(rows_semi, rows_auto):
+    """自动化设备 ÷ 半导体 的相对强度：近 6 个月变化"""
+    try:
+        m = {}
+        for d, c, _a in rows_semi:
+            m[d[:7]] = [c, None]
+        for d, c, _a in rows_auto:
+            k = d[:7]
+            if k in m:
+                m[k][1] = c
+        pts = [(k, v[1] / v[0]) for k, v in sorted(m.items()) if v[1]]
+        if len(pts) < 7:
+            return None
+        now = pts[-1][1]
+        return {"chg": now / pts[-7][1] - 1, "chg1": now / pts[-2][1] - 1, "span": 6}
+    except Exception:
+        return None
+
 def build_sector_card():
     items = []
+    cache_rows = {}
     for s in SECTOR_FIRE:
         rows = _board_monthly(s["code"])
         if len(rows) < 10:
             continue
+        cache_rows[s["code"]] = rows
         dates = [r[0] for r in rows]
         close = [r[1] for r in rows]
         amt = [r[2] for r in rows]
@@ -583,7 +709,9 @@ def build_sector_card():
         items.append({"name": s["name"], "grp": s.get("grp", ""), "ai": s["ai"],
                       "d_peak": d_peak, "d_year": d_year, "vol": vol, "pe": pe,
                       "hit": sum(ok), "all": len(ok),
-                      "fin": _board_finance(s["name"]), "f27": s.get("f27")})
+                      "fin": _board_fin(s["code"], s["name"]),
+                      "pei": _pe_info(s["code"], s["name"], rows),
+                      "f27": s.get("f27")})
 
     if not items:
         return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;"
@@ -592,80 +720,102 @@ def build_sector_card():
                 "<div style='font-size:12px;color:#ff9500;line-height:1.7;'>"
                 "板块接口没取到（东财，海外 IP 常被挡）。本地跑可以正常显示。</div></div>")
 
-    def cell(txt, color="#2a2a2a", w=54, size=12, bold=False):
-        return (f"<div style='width:{w}px;text-align:right;font-size:{size}px;color:{color};"
-                f"font-weight:{700 if bold else 400};'>{txt}</div>")
-
-    head = ("<div style='display:flex;align-items:center;padding-bottom:6px;"
-            "border-bottom:1px solid #e5e5ea;'>"
-            "<div style='flex:1;font-size:10px;color:#8e8e93;'>板块（·AI）</div>"
-            + cell("缩量", "#8e8e93", size=10) + cell("距峰", "#8e8e93", size=10)
-            + cell("年初", "#8e8e93", size=10) + cell("估值", "#8e8e93", size=10)
-            + cell("达", "#8e8e93", w=34, size=10) + "</div>")
+    def kpi(val, label, color, sub=""):
+        s2 = f"<div style='font-size:9px;color:#8e8e93;margin-top:1px;'>{sub}</div>" if sub else ""
+        return (f"<div style='flex:1;text-align:center;'>"
+                f"<div style='font-size:17px;font-weight:700;color:{color};line-height:1.25;'>{val}</div>"
+                f"<div style='font-size:9px;color:#8e8e93;'>{label}</div>{s2}</div>")
 
     body = ""
     prev_grp = None
     for it in items:
         if it["grp"] and it["grp"] != prev_grp:
             body += (f"<div style='font-size:10px;color:#8e8e93;letter-spacing:1px;"
-                     f"padding:9px 0 1px;'>{it['grp']}</div>")
+                     f"padding:10px 0 1px;'>{it['grp']}</div>")
             prev_grp = it["grp"]
 
-        c_vol = "#34c759" if it["vol"] <= 0.30 else "#8e8e93"
-        c_year = "#34c759" if it["d_year"] <= 0 else "#ff3b30"
-        pe_txt = f"{it['pe']*100:.0f}%" if it["pe"] is not None else "—"
-        c_pe = "#34c759" if (it["pe"] is not None and it["pe"] <= -0.55) else "#8e8e93"
+        fin = it["fin"]
+        if fin and fin["gm"] is not None:
+            gm = fin["gm"]
+            arrow = ""
+            if fin["gm_prev"] is not None:
+                d = gm - fin["gm_prev"]
+                arrow = "↑" if d > 0.3 else ("↓" if d < -0.3 else "→")
+            c_gm = "#34c759" if gm >= 25 else ("#ff9500" if gm >= 15 else "#ff3b30")
+            gm_txt = f"{gm:.1f}%{arrow}"
+        else:
+            c_gm, gm_txt = "#8e8e93", "—"
+
+        if fin and len(fin["q"]) >= 5:
+            q = fin["q"]
+            yoy = (q[-1] / q[-5] - 1) if q[-5] > 0 else None
+            if yoy is None:
+                c_gr, gr_txt = "#8e8e93", "—"
+            else:
+                c_gr = "#ff3b30" if yoy > 0 else "#34c759"
+                gr_txt = f"{yoy*100:+.0f}%"
+            seq = "→".join(f"{v:.0f}" for v in q[-4:])
+        else:
+            c_gr, gr_txt, seq = "#8e8e93", "—", "—"
+
+        pei = it["pei"]
+        if pei and pei["pe"]:
+            pe_v = pei["pe"]
+            c_pe = "#34c759" if pe_v <= 30 else ("#ff9500" if pe_v <= 60 else "#ff3b30")
+            pe_txt = f"{pe_v:.0f}x"
+            sub_pe = (f"分位{pei['pct']:.0f}" if pei["pct"] is not None else "")
+        else:
+            c_pe, pe_txt, sub_pe = "#8e8e93", "—", ""
+
         if it["hit"] == it["all"]:
             c_hit = "#34c759"
         elif it["hit"] >= it["all"] - 1:
             c_hit = "#ff9500"
         else:
             c_hit = "#ff3b30"
+
         nm = it["name"] + ("·AI" if it["ai"] else "")
+        body += (
+            "<div style='border-bottom:1px dashed #f2f2f7;padding:9px 0 8px;'>"
+            "<div style='display:flex;align-items:center;'>"
+            f"<div style='flex:1;font-size:13px;color:#2a2a2a;font-weight:{600 if it['ai'] else 400};'>{nm}</div>"
+            f"<div style='font-size:11px;font-weight:700;color:{c_hit};'>{it['hit']}/{it['all']}</div></div>"
+            "<div style='display:flex;align-items:flex-start;margin-top:4px;'>"
+            + kpi(gm_txt, "质量 毛利率", c_gm)
+            + kpi(gr_txt, "增速 净利同比", c_gr)
+            + kpi(pe_txt, "估值 PE", c_pe, sub_pe)
+            + "</div>"
+            f"<div style='font-size:9px;color:#8e8e93;margin-top:4px;'>"
+            f"单季净利 {seq}亿　缩量{it['vol']*100:.0f}%　距峰{it['d_peak']*100:.0f}%　"
+            f"年初{it['d_year']*100:+.0f}%</div>"
+            "</div>")
 
-        q = it["fin"]
-        if q and len(q) >= 5:
-            last = q[-4:]
-            mom = [last[i] / last[i - 1] - 1 for i in range(1, 4) if last[i - 1] > 0]
-            up = sum(1 for i in range(1, len(mom)) if mom[i] > mom[i - 1])
-            if mom[-1] > 0 and up >= 1:
-                mc = "#ff3b30"
-            elif mom[-1] > 0:
-                mc = "#ff9500"
-            else:
-                mc = "#34c759"
-            vals = "→".join(f"{v:.0f}" for v in last)
-            moms = "→".join(f"{m*100:+.0f}%" for m in mom)
-            f27 = it["f27"]
-            f27_txt = f"　明年 {f27*100:+.0f}%" if f27 is not None else ""
-            fin_line = (f"<div style='font-size:10px;color:#8e8e93;padding:2px 0 7px 0;'>"
-                        f"单季净利 {vals}亿　环比 <b style='color:{mc};'>{moms}</b>{f27_txt}</div>")
-        else:
-            fin_line = ("<div style='font-size:10px;color:#8e8e93;padding:2px 0 7px 0;'>"
-                        "单季净利 —（成分财务没取到）</div>")
+    semi_rows = cache_rows.get("BK1036") or _board_monthly("BK1036") or cache_rows.get("BK1329")
+    auto_rows = cache_rows.get("BK1237")
+    rot = _rotation(semi_rows, auto_rows) if semi_rows and auto_rows else None
+    if rot:
+        up = rot["chg"] > 0
+        c_rot = "#ff9500" if up else "#8e8e93"
+        d1 = rot.get("chg1", 0)
+        rot_txt = (f"机器人÷半导体 近{rot['span']}月 "
+                   f"<b style='color:{c_rot};'>{rot['chg']*100:+.1f}%</b>"
+                   f"　近1月 <b style='color:{'#ff9500' if d1>0 else '#8e8e93'};'>{d1*100:+.1f}%</b>"
+                   f"　{'热钱在往机器人流' if up else '热钱还在半导体'}")
+    else:
+        rot_txt = "机器人÷半导体 相对强度：数据不足"
 
-        body += ("<div style='border-bottom:1px dashed #f2f2f7;'>"
-                 "<div style='display:flex;align-items:center;padding:7px 0 0 0;'>"
-                 f"<div style='flex:1;font-size:12px;color:#2a2a2a;"
-                 f"font-weight:{600 if it['ai'] else 400};'>{nm}</div>"
-                 + cell(f"{it['vol']*100:.0f}%", c_vol)
-                 + cell(f"{it['d_peak']*100:.0f}%")
-                 + cell(f"{it['d_year']*100:+.0f}%", c_year)
-                 + cell(pe_txt, c_pe)
-                 + cell(f"{it['hit']}/{it['all']}", c_hit, w=34, bold=True)
-                 + "</div>" + fin_line + "</div>")
-
-    best = max(items, key=lambda x: (x["hit"] / x["all"], -x["d_year"]))
     return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;"
             "border:1px solid #e5e5ea;'>"
             "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🧭 板块火候 · AI 链</div>"
-            f"<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
-            f"最接近达标：<b style='color:#2a2a2a;'>{best['name']}</b>（{best['hit']}/{best['all']}）</div>"
-            + head + body +
-            "<div style='font-size:11px;color:#8e8e93;line-height:1.8;margin-top:10px;'>"
-            "缩量≤30% / 年初≤0 / 估值≤−55%（估值＝价格跌幅÷盈利增速，仅填 profit 的可算）<br>"
-            "单季净利＝成分股单季合计（累计相减），环比＝本季÷上季−1，看的是加速还是减速<br>"
-            "明年预期手填 SECTOR_FIRE 的 f27（0.25 表示 +25%）</div></div>")
+            "<div style='font-size:11px;color:#8e8e93;margin:3px 0 6px;'>"
+            "上面看值不值得买（质量·增速·估值），下面看什么时候买（单季净利·缩量·位置）</div>"
+            + body +
+            f"<div style='font-size:10px;color:#666;margin-top:9px;padding:7px 9px;background:#f8f9fa;"
+            f"border-radius:8px;line-height:1.7;'>🔄 轮动观察：{rot_txt}</div>"
+            "<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:8px;'>"
+            "质量＝加权毛利率，箭头为同比变化；增速＝单季净利同比（对上年同季）<br>"
+            "估值＝东财板块 PE，分位＝在 2021–2025 各年末切片中的位置（粗粒度）<br>"
+            "缩量≤30% / 年初≤0 计入达标；估值压缩需手填 profit 方可计算</div></div>")
 
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
