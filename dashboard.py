@@ -798,11 +798,17 @@ def build_sector_card():
         pe = None
         if s["profit"] is not None:
             pe = (1 + d_peak) / (1 + s["profit"]) - 1
+        # 双击潜力分：估值压缩深（超跌）+ 盈利抬升 → 高分；盈利下滑打折（陷阱）
+        db = None
+        if pe is not None:
+            comp = min(100, max(0, -pe * 100))
+            db = comp if s["profit"] > 0 else comp * 0.4
         ok = [vol <= 0.30, d_year <= 0]
         if pe is not None:
             ok.append(pe <= -0.55)
         items.append({"name": s["name"], "grp": s.get("grp", ""), "ai": s["ai"],
                       "d_peak": d_peak, "d_year": d_year, "vol": vol, "pe": pe,
+                      "db": db, "profit": s["profit"],
                       "hit": sum(ok), "all": len(ok),
                       "fin": _board_fin(s["code"], s["name"]),
                       "pei": _pe_info(s["code"], s["name"], rows),
@@ -870,6 +876,17 @@ def build_sector_card():
             c_hit = "#ff3b30"
 
         nm = it["name"] + ("·AI" if it["ai"] else "")
+        db_html = ""
+        if it["db"] is not None:
+            if it["db"] >= 70:
+                c_db, db_tag = "#ff3b30", "🔥双击前夜"
+            elif it["db"] >= 45:
+                c_db, db_tag = "#ff9500", "⭐接近"
+            else:
+                c_db, db_tag = "#8e8e93", "观望"
+            if it["profit"] is not None and it["profit"] <= 0:
+                db_tag += " ⚠️"
+            db_html = f"<span style='color:{c_db};font-weight:700;'>双击潜力 {it['db']:.0f}分 {db_tag}</span>"
         body += (
             "<div style='border-bottom:1px dashed #f2f2f7;padding:9px 0 8px;'>"
             "<div style='display:flex;align-items:center;'>"
@@ -882,7 +899,7 @@ def build_sector_card():
             + "</div>"
             f"<div style='font-size:9px;color:#8e8e93;margin-top:4px;'>"
             f"单季净利 {seq}亿　缩量{it['vol']*100:.0f}%　距峰{it['d_peak']*100:.0f}%　"
-            f"年初{it['d_year']*100:+.0f}%</div>"
+            f"年初{it['d_year']*100:+.0f}%　{db_html}</div>"
             "</div>")
 
     semi_rows = cache_rows.get("BK1036") or _board_monthly("BK1036") or cache_rows.get("BK1329")
@@ -911,6 +928,7 @@ def build_sector_card():
             "质量＝加权毛利率，箭头为同比变化；增速＝单季净利同比（对上年同季）<br>"
             "估值＝东财板块 PE，分位＝在 2021–2025 各年末切片中的位置（粗粒度）<br>"
             "缩量≤30% / 年初≤0 / 估值压缩≤−55% 计入达标<br>"
+            "<b>双击潜力</b>＝估值压缩深度（超跌）×盈利抬升：压缩越深＋盈利越涨分越高；盈利下滑打折并标⚠️（防戴维斯双杀陷阱）<br>"
             "profit＝2026 三季报实际增速（东财业绩报表，代表股合成）；"
             "f27＝<b>假设值，不是券商一致预期</b></div></div>")
 
