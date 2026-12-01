@@ -4,6 +4,8 @@ import pandas as pd
 import os
 import math
 import random
+import json
+import time
 import warnings
 from datetime import datetime, timezone, timedelta
 from scipy.stats import percentileofscore
@@ -219,9 +221,10 @@ def _etf_daily(code):
     if c:
         return d, c
     try:
-        df = ak.fund_etf_hist_em(symbol=code, period="daily", start_date="20100101",
-                                 end_date="20991231", adjust="qfq")
-        return df["日期"].astype(str).tolist(), df["收盘"].astype(float).tolist()
+        df = ak.fund_etf_hist_sina(symbol=prefix + code)
+        d2 = df["date"].astype(str).tolist()
+        c2 = df["close"].astype(float).tolist()
+        return d2, c2
     except Exception:
         return [], []
 
@@ -566,7 +569,28 @@ def _bar(pct, color, h=7):
     return (f"<div style='background:#f2f2f7;border-radius:4px;height:{h}px;width:100%;margin:6px 0;'>"
             f"<div style='background:{color};height:{h}px;border-radius:4px;width:{pct:.0f}%;'></div></div>")
 
+_BOARD_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_board_cache.json")
+
+def _board_cache_load():
+    try:
+        if os.path.exists(_BOARD_CACHE_FILE):
+            return json.load(open(_BOARD_CACHE_FILE, encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+def _board_cache_save(cache):
+    try:
+        json.dump(cache, open(_BOARD_CACHE_FILE, "w", encoding="utf-8"))
+    except Exception:
+        pass
+
 def _board_monthly(code):
+    """板块月线（含 24h 缓存，避免反复触发 push2his 限流）"""
+    cache = _board_cache_load()
+    entry = cache.get(code)
+    if entry and (time.time() - entry.get("ts", 0) < 86400):
+        return entry.get("data", [])
     url = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
     params = {"secid": "90." + code, "fields1": "f1,f2,f3", "fields2": "f51,f53,f57",
               "klt": "103", "fqt": "1", "beg": "20200101", "end": "20500101"}
@@ -577,9 +601,11 @@ def _board_monthly(code):
         for k in ks:
             p = k.split(",")
             out.append((p[0], float(p[1]), float(p[2])))
+        cache[code] = {"ts": time.time(), "data": out}
+        _board_cache_save(cache)
         return out
     except Exception:
-        return []
+        return entry.get("data", []) if entry else []
 
 def _board_spot():
     """板块当前 PE 与总市值：{code: (pe, 市值)}"""
