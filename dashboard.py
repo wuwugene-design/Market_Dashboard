@@ -542,12 +542,12 @@ def build_stock_bt_card():
 
 # ===== 板块火候（本地跑用东财板块接口，云端可能被挡）=====
 SECTOR_FIRE = [
-    {"code": "BK1331", "name": "数字芯片设计", "grp": "半导体", "ai": 1, "profit": None, "f27": None},
-    {"code": "BK1329", "name": "集成电路制造", "grp": "半导体", "ai": 1, "profit": None, "f27": None},
-    {"code": "BK1328", "name": "集成电路封测", "grp": "半导体", "ai": 1, "profit": 0.77, "f27": None},
-    {"code": "BK1326", "name": "半导体设备",   "grp": "半导体", "ai": 0, "profit": None, "f27": None},
-    {"code": "BK1325", "name": "半导体材料",   "grp": "半导体", "ai": 0, "profit": None, "f27": None},
-    {"code": "BK1237", "name": "自动化设备",   "grp": "机器人", "ai": 1, "profit": None, "f27": None},
+    {"code": "BK1331", "name": "数字芯片设计", "grp": "半导体", "ai": 1, "profit": 0.88, "f27": 0.35},
+    {"code": "BK1329", "name": "集成电路制造", "grp": "半导体", "ai": 1, "profit": 0.85, "f27": 0.25},
+    {"code": "BK1328", "name": "集成电路封测", "grp": "半导体", "ai": 1, "profit": 0.77, "f27": 0.20},
+    {"code": "BK1326", "name": "半导体设备",   "grp": "半导体", "ai": 0, "profit": 0.73, "f27": 0.25},
+    {"code": "BK1325", "name": "半导体材料",   "grp": "半导体", "ai": 0, "profit": 1.00, "f27": 0.30},
+    {"code": "BK1237", "name": "自动化设备",   "grp": "机器人", "ai": 1, "profit": 0.09, "f27": 0.10},
     {"code": "BK0995", "name": "华为昇腾",     "grp": "国产算力", "ai": 1, "profit": None, "f27": None},
 ]
 
@@ -884,7 +884,9 @@ def build_sector_card():
             "<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:8px;'>"
             "质量＝加权毛利率，箭头为同比变化；增速＝单季净利同比（对上年同季）<br>"
             "估值＝东财板块 PE，分位＝在 2021–2025 各年末切片中的位置（粗粒度）<br>"
-            "缩量≤30% / 年初≤0 计入达标；估值压缩需手填 profit 方可计算</div></div>")
+            "缩量≤30% / 年初≤0 / 估值压缩≤−55% 计入达标<br>"
+            "profit＝2026 三季报实际增速（东财业绩报表，代表股合成）；"
+            "f27＝<b>假设值，不是券商一致预期</b></div></div>")
 
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
@@ -1380,6 +1382,13 @@ def build_track_html():
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>公司业绩跟踪</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="公司业绩跟踪 · 全市场复盘面板">
+<meta property="og:description" content="按板块分组的公司业绩跟踪：单季业绩、同比环比、深度研报，每日自动更新">
+<meta property="og:image" content="https://wuwugene-design.github.io/Market_Dashboard/cover.png">
+<meta property="og:url" content="https://wuwugene-design.github.io/Market_Dashboard/track.html">
+<meta name="twitter:card" content="summary_large_image">
+<script async src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script>
 <style>
 body{{margin:0;padding:12px;background:#f2f2f7;font-family:-apple-system,'PingFang SC',sans-serif;}}
 .wrap{{max-width:520px;margin:0 auto;}}
@@ -1400,8 +1409,12 @@ a{{-webkit-tap-highlight-color:transparent;}}
 {bind_html}
 {datamap_html}
 {score_html}
-<div style="text-align:center;margin:14px 0 24px;">
+<div style="text-align:center;margin:14px 0 6px;">
 <a href="index.html" style="font-size:13px;color:#007aff;text-decoration:none;">← 返回主看板</a></div>
+<div style="text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 24px;">
+<span id="busuanzi_container_site_pv">总访问 <span id="busuanzi_value_site_pv"></span> 次</span>
+<span style="margin:0 8px;">·</span>
+<span id="busuanzi_container_site_uv">访客 <span id="busuanzi_value_site_uv"></span> 人</span></div>
 </div></body></html>"""
 
 def build_report():
@@ -1503,7 +1516,14 @@ def save_html(report_html):
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <meta http-equiv="refresh" content="300">
-    <title>全市场复盘面板</title>
+    <title>全市场复盘面板 · 半导体 ETF 阶梯策略</title>
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="全市场复盘面板 · 半导体 ETF 阶梯策略">
+    <meta property="og:description" content="核心宽基、半导体/机器人板块火候、ETF 阶梯参数体检、公司业绩跟踪，每日自动更新">
+    <meta property="og:image" content="https://wuwugene-design.github.io/Market_Dashboard/cover.png">
+    <meta property="og:url" content="https://wuwugene-design.github.io/Market_Dashboard/">
+    <meta name="twitter:card" content="summary_large_image">
+    <script async src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script>
     <style>body {{ margin: 0; background-color: #f2f2f7; }}</style>
 </head>
 <body>
@@ -1511,9 +1531,13 @@ def save_html(report_html):
 </body>
 </html>"""
 
-    nav = ("<div style='text-align:center;padding:6px 0 26px;'>"
+    nav = ("<div style='text-align:center;padding:6px 0 0;'>"
            "<a href='track.html' style='font-size:13px;color:#007aff;text-decoration:none;'>"
-           "\U0001F4C8 公司业绩跟踪 \u2192</a></div>")
+           "\U0001F4C8 公司业绩跟踪 \u2192</a></div>"
+           "<div style='text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 26px;'>"
+           "<span id='busuanzi_container_site_pv'>总访问 <span id='busuanzi_value_site_pv'></span> 次</span>"
+           "<span style='margin:0 8px;'>·</span>"
+           "<span id='busuanzi_container_site_uv'>访客 <span id='busuanzi_value_site_uv'></span> 人</span></div>")
     full_html = full_html.replace("</body>", nav + "</body>")
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(full_html)
