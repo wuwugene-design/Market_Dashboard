@@ -1483,6 +1483,80 @@ a{{-webkit-tap-highlight-color:transparent;}}
 <script>if(location.search.indexOf('stats=1')>=0){{var s=document.getElementById('stats_box');if(s)s.style.display='';}}</script>
 </div></body></html>"""
 
+# ===== 周期位置卡片：各细分盈利在加速/减速/过峰/转负哪个期 =====
+CYCLE_STOCKS = [
+    ("封测", "长电科技", "600584"),
+    ("设备", "北方华创", "002371"),
+    ("数字芯片", "海光信息", "688041"),
+    ("存储·消费", "兆易创新", "603986"),
+]
+
+def _cycle_phase(yoy_prev, yoy, qoq):
+    if yoy is None:
+        return ("—", "#8e8e93")
+    if yoy < 0:
+        return ("转负", "#ff3b30")
+    if qoq is not None and qoq < -0.05:
+        return ("过峰", "#ff9500")
+    if qoq is not None and qoq > 0.05:
+        return ("加速", "#34c759")
+    return ("减速", "#ff9500")
+
+def build_cycle_card():
+    rows = ""
+    for grp, name, code in CYCLE_STOCKS:
+        cum = []
+        for p in _PERIODS:
+            t = _fin_table(p)
+            row = t.get(code) if t else None
+            cum.append(row[0] / 1e8 if row else None)
+        if len(cum) < 6 or any(v is None for v in cum[-5:]):
+            continue
+        single = []
+        for i, v in enumerate(cum):
+            single.append(v if i == 0 else (v - cum[i-1] if cum[i-1] is not None else None))
+        i = len(single) - 1
+        yoy = single[i] / single[i-4] - 1 if single[i-4] else None
+        qoq = single[i] / single[i-1] - 1 if single[i-1] else None
+        yoy_prev = single[i-1] / single[i-5] - 1 if single[i-5] else None
+        phase, c_ph = _cycle_phase(yoy_prev, yoy, qoq)
+        yt = "%+.0f%%" % (yoy*100) if yoy is not None else "—"
+        qt = "%+.0f%%" % (qoq*100) if qoq is not None else "—"
+        rows += ("<div style='display:flex;align-items:center;padding:7px 0;border-bottom:1px dashed #f2f2f7;font-size:13px;'>"
+                 f"<div style='flex:1;color:#2a2a2a;'><b>{name}</b> <span style='color:#8e8e93;font-size:11px;'>{grp}</span></div>"
+                 f"<div style='width:70px;text-align:right;color:#8e8e93;'>单季同比 <b style='color:#2a2a2a;'>{yt}</b></div>"
+                 f"<div style='width:70px;text-align:right;color:#8e8e93;'>环比 <b style='color:#2a2a2a;'>{qt}</b></div>"
+                 f"<div style='width:52px;text-align:right;font-weight:700;color:{c_ph};'>{phase}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🔄 周期位置（盈利）</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
+            "单季同比（滞后）＋环比（领先）；环比先掉头＝过峰信号，同比转负＝底部信号</div>"
+            "<div style='display:flex;font-size:10px;color:#8e8e93;padding-bottom:5px;border-bottom:1px solid #e5e5ea;'>"
+            "<div style='flex:1;'>细分</div><div style='width:70px;text-align:right;'>盈利增速</div>"
+            "<div style='width:70px;text-align:right;'>方向</div><div style='width:52px;text-align:right;'>阶段</div></div>"
+            + rows + "</div>")
+
+# ===== 需求两条线卡片：AI/服务器 vs 消费类 =====
+DEMAND_LINES = [
+    {"name": "AI/服务器", "status": "强劲加速", "c": "#ff3b30",
+     "ev": "英伟达+103% · 云capex+75%至$730亿 · 2027全球$1.4万亿"},
+    {"name": "消费类", "status": "疲软", "c": "#34c759",
+     "ev": "NAND现货跌20% · 手机承受不起涨价"},
+]
+
+def build_demand_card():
+    rows = ""
+    for d in DEMAND_LINES:
+        rows += ("<div style='padding:8px 0;border-bottom:1px dashed #f2f2f7;'>"
+                 f"<div style='font-size:13px;color:#2a2a2a;'><b>{d['name']}</b> "
+                 f"<span style='color:{d['c']};font-weight:700;'>{d['status']}</span></div>"
+                 f"<div style='font-size:10px;color:#8e8e93;margin-top:2px;'>{d['ev']}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🧭 需求两条线（AI vs 消费）</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
+            "半导体分化：AI/服务器供不应求，消费类需求先崩（参考 2028 capex 增速或放缓，但太远，仅作背景）</div>"
+            + rows + "</div>")
+
 def build_report():
     html_lines = []
     all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()] + list(US_AI_CODES.values())
@@ -1552,6 +1626,8 @@ def build_report():
     html_lines.append("</div>")
 
     html_lines.append(build_sector_card())
+    html_lines.append(build_cycle_card())
+    html_lines.append(build_demand_card())
     html_lines.append(build_strategy_card(dj_vals))
     html_lines.append(build_param_audit_card())
     html_lines.append(build_stock_bt_card())
