@@ -1158,39 +1158,38 @@ def _deep_reports(code, min_pages=6):
 # ===== 研报预测验证（人工核验后累积）=====
 # (股票代码, 预测年份, 机构, 分析师, 预测归母净利/亿, 实际归母净利/亿)
 REPORT_SCORE = [
-    ("002371", 2024, "群益证券", "朱吉翔",       58.00, 56.22),
-    ("600584", 2024, "万联证券", "夏清莹",       21.88, 16.09),
-    ("600584", 2024, "开源证券", "罗通",         24.75, 16.09),
-    ("002463", 2024, "信达证券", "莫文宇",       24.95, 25.87),
-    ("002463", 2024, "开源证券", "罗通",         20.76, 25.87),
-    ("002156", 2024, "华安证券", "陈耀波",        8.19,  6.78),
-    ("300124", 2024, "华安证券", "张志邦",       57.07, 42.85),
-    ("688012", 2024, "国信证券", "胡剑",         20.51, 16.16),
-    ("002261", 2024, "民生证券", "吕伟",          1.86, -1.00),
-    ("002463", 2025, "信达证券", "莫文宇",       37.11, 38.22),
-    ("002371", 2025, "华安证券", "陈耀波",       77.12, 55.22),
-    ("002156", 2025, "华安证券", "陈耀波",       10.20, 12.19),
-    ("688012", 2025, "华安证券", "陈耀波",       24.76, 21.11),
-    ("601138", 2025, "信达证券", "莫文宇",      345.20, 352.86),
-    ("300433", 2025, "信达证券", "莫文宇",       52.51, 40.18),
-    ("688521", 2025, "信达证券", "莫文宇",       -2.89, -5.28),
+    ("002371", 2024, "群益证券", "朱吉X",       58.00, 56.22),
+    ("600584", 2024, "万联证券", "夏清X",       21.88, 16.09),
+    ("600584", 2024, "开源证券", "罗X",         24.75, 16.09),
+    ("002463", 2024, "信达证券", "莫文X",       24.95, 25.87),
+    ("002463", 2024, "开源证券", "罗X",         20.76, 25.87),
+    ("002156", 2024, "华安证券", "陈耀X",        8.19,  6.78),
+    ("300124", 2024, "华安证券", "张志X",       57.07, 42.85),
+    ("688012", 2024, "国信证券", "胡X",         20.51, 16.16),
+    ("002261", 2024, "民生证券", "吕X",          1.86, -1.00),
+    ("002463", 2025, "信达证券", "莫文X",       37.11, 38.22),
+    ("002371", 2025, "华安证券", "陈耀X",       77.12, 55.22),
+    ("002156", 2025, "华安证券", "陈耀X",       10.20, 12.19),
+    ("688012", 2025, "华安证券", "陈耀X",       24.76, 21.11),
+    ("601138", 2025, "信达证券", "莫文X",      345.20, 352.86),
+    ("300433", 2025, "信达证券", "莫文X",       52.51, 40.18),
+    ("688521", 2025, "信达证券", "莫文X",       -2.89, -5.28),
 ]
 
 _STOCK_NAME = {c: n for _, lst in STOCK_TRACK for c, n in lst}
 
 def _band(forecast, actual):
-    """三档判定：准 / 一般 / 离谱。用模糊正确，不用精确百分比。"""
+    """三档判定，按误差范围表述，避免评价性词汇。"""
     if actual is None or actual == 0:
         return ("无法判断", "#8e8e93")
-    # 盈亏方向反了，直接算离谱
     if (actual < 0 < forecast) or (actual > 0 > forecast):
-        return ("离谱", "#ff3b30")
+        return (">30%", "#ff3b30")
     e = forecast / actual - 1
     if abs(e) <= 0.10:
-        return ("准", "#34c759")
+        return ("≤10%", "#34c759")
     if abs(e) <= 0.30:
-        return ("一般", "#ff9500")
-    return ("离谱", "#ff3b30")
+        return ("10~30%", "#ff9500")
+    return (">30%", "#ff3b30")
 
 def build_score_html():
     """研报预测验证块：逐条对照 + 分析师准确度排行"""
@@ -1214,16 +1213,16 @@ def build_score_html():
     agg = {}
     for code, year, org, who, fc, ac in REPORT_SCORE:
         label, _ = _band(fc, ac)
-        a = agg.setdefault((who, org), {"准": 0, "一般": 0, "离谱": 0, "无法判断": 0, "n": 0})
+        a = agg.setdefault((who, org), {"≤10%": 0, "10~30%": 0, ">30%": 0, "无法判断": 0, "n": 0})
         a[label] += 1
         a["n"] += 1
-    rank = sorted(agg.items(), key=lambda kv: (-(kv[1]["准"] / kv[1]["n"]), kv[1]["离谱"]))
+    rank = sorted(agg.items(), key=lambda kv: (-(kv[1]["≤10%"] / kv[1]["n"]), kv[1][">30%"]))
 
     rank_html = ""
     for (who, org), a in rank:
-        good, n = a["准"], a["n"]
-        color = "#34c759" if good == n else ("#ff9500" if good > 0 or a["一般"] > 0 else "#ff3b30")
-        dots = "".join(["●"] * good + ["◐"] * a["一般"] + ["○"] * a["离谱"])
+        good, n = a["≤10%"], a["n"]
+        color = "#34c759" if good == n else ("#ff9500" if good > 0 or a["10~30%"] > 0 else "#ff3b30")
+        dots = "".join(["●"] * good + ["◐"] * a["10~30%"] + ["○"] * a[">30%"])
         rank_html += ("<div style='display:flex;align-items:center;padding:6px 0;"
                       "border-bottom:1px dashed #f2f2f7;font-size:12px;'>"
                       f"<div style='flex:1;color:#2a2a2a;'>{who} <span style='color:#8e8e93;font-size:10px;'>{org}</span></div>"
@@ -1232,10 +1231,10 @@ def build_score_html():
 
     return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;"
             "border:1px solid #e5e5ea;'>"
-            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>📏 研报预测准不准</div>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>📏 研报预测偏差</div>"
             "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;line-height:1.7;'>"
             "拿年报后（4–5月）的全年预测，对实际完成的归母净利<br>"
-            "档位：±10% 内「准」／10–30%「一般」／超 30%「离谱」</div>"
+            "档位：误差 ≤10%（绿）／10~30%（橙）／>30%（红）</div>"
             "<div style='display:flex;font-size:10px;color:#8e8e93;padding-bottom:5px;"
             "border-bottom:1px solid #e5e5ea;'>"
             "<div style='flex:1;'>个股</div><div style='width:88px;text-align:right;'>分析师</div>"
@@ -1248,23 +1247,23 @@ def build_score_html():
             "<div style='display:flex;font-size:10px;color:#8e8e93;padding-bottom:5px;"
             "border-bottom:1px solid #e5e5ea;'>"
             "<div style='flex:1;'>分析师</div><div style='width:80px;text-align:right;'>战绩</div>"
-            "<div style='width:50px;text-align:right;'>准/总</div></div>"
+            "<div style='width:50px;text-align:right;'>≤10%/总</div></div>"
             + rank_html +
             f"<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:10px;'>"
             f"已核验 {len(REPORT_SCORE)} 组 · 大机构有多个独立团队，按机构合并算会失真<br>"
-            f"● 准　◐ 一般　○ 离谱</div></div>")
+            f"● ≤10%　◐ 10~30%　○ >30%</div></div>")
 
 # ===== 第三方数据源地图（研报里真正值钱的部分）=====
 # (数据源, 提供什么, 出现在谁的报告里, 可信度)
 DATA_MAP = [
-    ("Marvell",        "定制 XPU 市场 CAGR 47%、XPU 附加组件 90%、云厂商 capex", "芯原·莫文宇", "高"),
+    ("Marvell",        "定制 XPU 市场 CAGR 47%、XPU 附加组件 90%、云厂商 capex", "芯原·莫文X", "高"),
     ("SEMI",           "全球晶圆厂设备（WFE）销售额", "北方华创·国金", "高"),
     ("Gartner",        "全球集成电路封测市场规模", "通富·华安", "高"),
     ("Yole Group",     "全球先进封装市场规模、晶圆级封装占比", "长电·万联", "高"),
     ("Prismark",       "AI 服务器/HPC 用 PCB 复合增长率", "沪电·信达", "高"),
     ("IDC",            "全球 AI 总投资规模与 CAGR", "长电·万联", "高"),
     ("芯思想研究院",    "全球委外封测营收、OSAT 市占率排名", "长电·万联", "中"),
-    ("中国经济信息社",  "全球半导体 IP 市场规模", "芯原·莫文宇", "中"),
+    ("中国经济信息社",  "全球半导体 IP 市场规模", "芯原·莫文X", "中"),
     ("Counterpoint",   "AI 芯片需求结构", "通富·华安", "中"),
     ("睿工业",         "中国工业自动化市场规模", "汇川·华安", "中"),
     ("NE 时代",        "新能源车电控/电驱市占率", "汇川·华安", "中"),
@@ -1296,35 +1295,35 @@ def build_datamap_html():
 
 # ===== 分析师绑定：谁盯哪只票，可信到什么程度 =====
 ANALYST_BIND = [
-    {"code": "002463", "name": "沪电股份", "who": "莫文宇", "org": "信达证券",
-     "rec": "2/2 准", "use": "预测直接用，误差约 −3%", "why": "PCB 是他主链"},
-    {"code": "601138", "name": "工业富联", "who": "莫文宇", "org": "信达证券",
-     "rec": "1/1 准", "use": "预测直接用，误差约 −2%", "why": "服务器代工，与 PCB 同链"},
-    {"code": "300433", "name": "蓝思科技", "who": "莫文宇", "org": "信达证券",
-     "rec": "1/1 离谱", "use": "只看数据，预测打七折", "why": "消费电子，非其主链"},
-    {"code": "688521", "name": "芯原股份", "who": "莫文宇", "org": "信达证券",
-     "rec": "1/1 离谱", "use": "只看数据，不信预测", "why": "亏损标的，估值靠故事"},
-    {"code": "600584", "name": "长电科技", "who": "陈耀波", "org": "华安证券",
-     "rec": "1/1 准", "use": "预测直接用，误差约 +2%", "why": "封测是他主链"},
-    {"code": "688008", "name": "澜起科技", "who": "陈耀波", "org": "华安证券",
-     "rec": "1/1 准", "use": "预测直接用，误差约 +3%", "why": "芯片设计，与封测同链"},
-    {"code": "002156", "name": "通富微电", "who": "陈耀波", "org": "华安证券",
-     "rec": "2/2 一般", "use": "预测打七折", "why": "封测，但持续高估 16~21%"},
-    {"code": "688012", "name": "中微公司", "who": "周尔双", "org": "东吴证券",
-     "rec": "1/1 准", "use": "预测直接用，误差约 +4%", "why": "半导体设备是他主链"},
-    {"code": "002747", "name": "埃斯顿", "who": "周尔双", "org": "东吴证券",
-     "rec": "1/1 离谱", "use": "只看数据，不信预测", "why": "机器人非其主链，预测盈利实际巨亏"},
-    {"code": "300124", "name": "汇川技术", "who": "曾朵红", "org": "东吴证券",
-     "rec": "1/1 一般", "use": "预测打七折", "why": "工控主链，但高估 17%"},
+    {"code": "002463", "name": "沪电股份", "who": "莫文X", "org": "信达证券",
+     "rec": "2/2 ≤10%", "use": "预测直接用，误差约 −3%", "why": "PCB 是他主链"},
+    {"code": "601138", "name": "工业富联", "who": "莫文X", "org": "信达证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 −2%", "why": "服务器代工，与 PCB 同链"},
+    {"code": "300433", "name": "蓝思科技", "who": "莫文X", "org": "信达证券",
+     "rec": "1/1 >30%", "use": "只看数据，预测打七折", "why": "消费电子，非其主链"},
+    {"code": "688521", "name": "芯原股份", "who": "莫文X", "org": "信达证券",
+     "rec": "1/1 >30%", "use": "只看数据，预测参考性低", "why": "亏损标的"},
+    {"code": "600584", "name": "长电科技", "who": "陈耀X", "org": "华安证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 +2%", "why": "封测是他主链"},
+    {"code": "688008", "name": "澜起科技", "who": "陈耀X", "org": "华安证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 +3%", "why": "芯片设计，与封测同链"},
+    {"code": "002156", "name": "通富微电", "who": "陈耀X", "org": "华安证券",
+     "rec": "2/2 10~30%", "use": "预测打七折", "why": "封测，偏差常在 10~30%"},
+    {"code": "688012", "name": "中微公司", "who": "周尔X", "org": "东吴证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 +4%", "why": "半导体设备是他主链"},
+    {"code": "002747", "name": "埃斯顿", "who": "周尔X", "org": "东吴证券",
+     "rec": "1/1 >30%", "use": "只看数据，预测参考性低", "why": "机器人非其主链"},
+    {"code": "300124", "name": "汇川技术", "who": "曾朵X", "org": "东吴证券",
+     "rec": "1/1 10~30%", "use": "预测打七折", "why": "工控主链，偏差约 17%"},
 ]
 
 def build_bind_html():
     if not ANALYST_BIND:
         return ""
-    ok = [b for b in ANALYST_BIND if "准" in b["rec"] and "离谱" not in b["rec"]]
+    ok = [b for b in ANALYST_BIND if "≤10%" in b["rec"]]
     rows = ""
     for b in ANALYST_BIND:
-        good = b["rec"].endswith("准") and "离谱" not in b["rec"]
+        good = "≤10%" in b["rec"]
         color = "#34c759" if good else "#ff9500"
         rows += ("<div style='padding:8px 0;border-bottom:1px dashed #f2f2f7;'>"
                  "<div style='display:flex;align-items:center;font-size:12px;'>"
@@ -1336,11 +1335,10 @@ def build_bind_html():
             "border:1px solid #e5e5ea;'>"
             "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🎯 跟踪绑定</div>"
             "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;line-height:1.7;'>"
-            f"准的 {len(ok)} 只：预测可直接用 · 其余的只用数据和产业链信息</div>"
+            f"误差≤10% 的 {len(ok)} 只：预测可直接用 · 其余的只用数据和产业链信息</div>"
             + rows +
             "<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:10px;'>"
-            "绑定规则：分析师只在「主链」内可信，离开主链准确率立刻掉到 0<br>"
-            "例：陈耀波封测准、设备离谱；周尔双设备准、机器人离谱</div></div>")
+            "绑定规则：分析师只在「主链」内偏差小，离开主链偏差显著放大</div></div>")
 
 def build_track_html():
     """第二张网页：板块 → 热门个股 → 业绩跟踪"""
