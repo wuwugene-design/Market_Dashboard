@@ -4,6 +4,8 @@ import pandas as pd
 import os
 import math
 import random
+import json
+import time
 import warnings
 from datetime import datetime, timezone, timedelta
 from scipy.stats import percentileofscore
@@ -219,9 +221,10 @@ def _etf_daily(code):
     if c:
         return d, c
     try:
-        df = ak.fund_etf_hist_em(symbol=code, period="daily", start_date="20100101",
-                                 end_date="20991231", adjust="qfq")
-        return df["日期"].astype(str).tolist(), df["收盘"].astype(float).tolist()
+        df = ak.fund_etf_hist_sina(symbol=prefix + code)
+        d2 = df["date"].astype(str).tolist()
+        c2 = df["close"].astype(float).tolist()
+        return d2, c2
     except Exception:
         return [], []
 
@@ -542,12 +545,12 @@ def build_stock_bt_card():
 
 # ===== 板块火候（本地跑用东财板块接口，云端可能被挡）=====
 SECTOR_FIRE = [
-    {"code": "BK1331", "name": "数字芯片设计", "grp": "半导体", "ai": 1, "profit": None, "f27": None},
-    {"code": "BK1329", "name": "集成电路制造", "grp": "半导体", "ai": 1, "profit": None, "f27": None},
-    {"code": "BK1328", "name": "集成电路封测", "grp": "半导体", "ai": 1, "profit": 0.77, "f27": None},
-    {"code": "BK1326", "name": "半导体设备",   "grp": "半导体", "ai": 0, "profit": None, "f27": None},
-    {"code": "BK1325", "name": "半导体材料",   "grp": "半导体", "ai": 0, "profit": None, "f27": None},
-    {"code": "BK1237", "name": "自动化设备",   "grp": "机器人", "ai": 1, "profit": None, "f27": None},
+    {"code": "BK1331", "name": "数字芯片设计", "grp": "半导体", "ai": 1, "profit": 0.88, "f27": 0.71},
+    {"code": "BK1329", "name": "集成电路制造", "grp": "半导体", "ai": 1, "profit": 0.85, "f27": 0.30},
+    {"code": "BK1328", "name": "集成电路封测", "grp": "半导体", "ai": 1, "profit": 0.77, "f27": 0.21},
+    {"code": "BK1326", "name": "半导体设备",   "grp": "半导体", "ai": 0, "profit": 0.73, "f27": 0.33},
+    {"code": "BK1325", "name": "半导体材料",   "grp": "半导体", "ai": 0, "profit": 1.00, "f27": 0.34},
+    {"code": "BK1237", "name": "自动化设备",   "grp": "机器人", "ai": 1, "profit": 0.09, "f27": 0.26},
     {"code": "BK0995", "name": "华为昇腾",     "grp": "国产算力", "ai": 1, "profit": None, "f27": None},
 ]
 
@@ -566,7 +569,28 @@ def _bar(pct, color, h=7):
     return (f"<div style='background:#f2f2f7;border-radius:4px;height:{h}px;width:100%;margin:6px 0;'>"
             f"<div style='background:{color};height:{h}px;border-radius:4px;width:{pct:.0f}%;'></div></div>")
 
+_BOARD_CACHE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_board_cache.json")
+
+def _board_cache_load():
+    try:
+        if os.path.exists(_BOARD_CACHE_FILE):
+            return json.load(open(_BOARD_CACHE_FILE, encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+def _board_cache_save(cache):
+    try:
+        json.dump(cache, open(_BOARD_CACHE_FILE, "w", encoding="utf-8"))
+    except Exception:
+        pass
+
 def _board_monthly(code):
+    """板块月线（含 24h 缓存，避免反复触发 push2his 限流）"""
+    cache = _board_cache_load()
+    entry = cache.get(code)
+    if entry and (time.time() - entry.get("ts", 0) < 86400):
+        return entry.get("data", [])
     url = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
     params = {"secid": "90." + code, "fields1": "f1,f2,f3", "fields2": "f51,f53,f57",
               "klt": "103", "fqt": "1", "beg": "20200101", "end": "20500101"}
@@ -577,9 +601,11 @@ def _board_monthly(code):
         for k in ks:
             p = k.split(",")
             out.append((p[0], float(p[1]), float(p[2])))
+        cache[code] = {"ts": time.time(), "data": out}
+        _board_cache_save(cache)
         return out
     except Exception:
-        return []
+        return entry.get("data", []) if entry else []
 
 def _board_spot():
     """板块当前 PE 与总市值：{code: (pe, 市值)}"""
@@ -772,11 +798,17 @@ def build_sector_card():
         pe = None
         if s["profit"] is not None:
             pe = (1 + d_peak) / (1 + s["profit"]) - 1
+        # 双击潜力分：估值压缩深（超跌）+ 盈利抬升 → 高分；盈利下滑打折（陷阱）
+        db = None
+        if pe is not None:
+            comp = min(100, max(0, -pe * 100))
+            db = comp if s["profit"] > 0 else comp * 0.4
         ok = [vol <= 0.30, d_year <= 0]
         if pe is not None:
             ok.append(pe <= -0.55)
         items.append({"name": s["name"], "grp": s.get("grp", ""), "ai": s["ai"],
                       "d_peak": d_peak, "d_year": d_year, "vol": vol, "pe": pe,
+                      "db": db, "profit": s["profit"],
                       "hit": sum(ok), "all": len(ok),
                       "fin": _board_fin(s["code"], s["name"]),
                       "pei": _pe_info(s["code"], s["name"], rows),
@@ -844,6 +876,28 @@ def build_sector_card():
             c_hit = "#ff3b30"
 
         nm = it["name"] + ("·AI" if it["ai"] else "")
+        db_html = ""
+        if it["db"] is not None:
+            if it["db"] >= 70:
+                c_db, db_tag = "#ff3b30", "🔥双击前夜"
+            elif it["db"] >= 45:
+                c_db, db_tag = "#ff9500", "⭐接近"
+            else:
+                c_db, db_tag = "#8e8e93", "观望"
+            if it["profit"] is not None and it["profit"] <= 0:
+                db_tag += " ⚠️"
+            db_html = f"<span style='color:{c_db};font-weight:700;'>双击潜力 {it['db']:.0f}分 {db_tag}</span>"
+        f27_html = ""
+        if it["f27"] is not None:
+            if it["f27"] >= 0.5:
+                c_f, f_tag = "#34c759", "2027高增"
+            elif it["f27"] >= 0.2:
+                c_f, f_tag = "#ff9500", "2027中增"
+            elif it["f27"] >= 0:
+                c_f, f_tag = "#8e8e93", "2027低增"
+            else:
+                c_f, f_tag = "#ff3b30", "2027下滑"
+            f27_html = f"<span style='color:{c_f};'>· {f_tag}</span>"
         body += (
             "<div style='border-bottom:1px dashed #f2f2f7;padding:9px 0 8px;'>"
             "<div style='display:flex;align-items:center;'>"
@@ -856,7 +910,7 @@ def build_sector_card():
             + "</div>"
             f"<div style='font-size:9px;color:#8e8e93;margin-top:4px;'>"
             f"单季净利 {seq}亿　缩量{it['vol']*100:.0f}%　距峰{it['d_peak']*100:.0f}%　"
-            f"年初{it['d_year']*100:+.0f}%</div>"
+            f"年初{it['d_year']*100:+.0f}%　{db_html}{f27_html}</div>"
             "</div>")
 
     semi_rows = cache_rows.get("BK1036") or _board_monthly("BK1036") or cache_rows.get("BK1329")
@@ -884,7 +938,10 @@ def build_sector_card():
             "<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:8px;'>"
             "质量＝加权毛利率，箭头为同比变化；增速＝单季净利同比（对上年同季）<br>"
             "估值＝东财板块 PE，分位＝在 2021–2025 各年末切片中的位置（粗粒度）<br>"
-            "缩量≤30% / 年初≤0 计入达标；估值压缩需手填 profit 方可计算</div></div>")
+            "缩量≤30% / 年初≤0 / 估值压缩≤−55% 计入达标<br>"
+            "<b>双击潜力</b>＝估值压缩深度（超跌）×盈利抬升：压缩越深＋盈利越涨分越高；盈利下滑打折并标⚠️（防戴维斯双杀陷阱）<br>"
+            "profit＝2026 三季报实际增速（东财业绩报表，代表股合成）；"
+            "f27＝2027 预期增速（同花顺一致预期，按机构覆盖数加权；机构越多越可信，暴增股分歧大易滞后低估）</div></div>")
 
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
@@ -1101,39 +1158,38 @@ def _deep_reports(code, min_pages=6):
 # ===== 研报预测验证（人工核验后累积）=====
 # (股票代码, 预测年份, 机构, 分析师, 预测归母净利/亿, 实际归母净利/亿)
 REPORT_SCORE = [
-    ("002371", 2024, "群益证券", "朱吉翔",       58.00, 56.22),
-    ("600584", 2024, "万联证券", "夏清莹",       21.88, 16.09),
-    ("600584", 2024, "开源证券", "罗通",         24.75, 16.09),
-    ("002463", 2024, "信达证券", "莫文宇",       24.95, 25.87),
-    ("002463", 2024, "开源证券", "罗通",         20.76, 25.87),
-    ("002156", 2024, "华安证券", "陈耀波",        8.19,  6.78),
-    ("300124", 2024, "华安证券", "张志邦",       57.07, 42.85),
-    ("688012", 2024, "国信证券", "胡剑",         20.51, 16.16),
-    ("002261", 2024, "民生证券", "吕伟",          1.86, -1.00),
-    ("002463", 2025, "信达证券", "莫文宇",       37.11, 38.22),
-    ("002371", 2025, "华安证券", "陈耀波",       77.12, 55.22),
-    ("002156", 2025, "华安证券", "陈耀波",       10.20, 12.19),
-    ("688012", 2025, "华安证券", "陈耀波",       24.76, 21.11),
-    ("601138", 2025, "信达证券", "莫文宇",      345.20, 352.86),
-    ("300433", 2025, "信达证券", "莫文宇",       52.51, 40.18),
-    ("688521", 2025, "信达证券", "莫文宇",       -2.89, -5.28),
+    ("002371", 2024, "群益证券", "朱吉X",       58.00, 56.22),
+    ("600584", 2024, "万联证券", "夏清X",       21.88, 16.09),
+    ("600584", 2024, "开源证券", "罗X",         24.75, 16.09),
+    ("002463", 2024, "信达证券", "莫文X",       24.95, 25.87),
+    ("002463", 2024, "开源证券", "罗X",         20.76, 25.87),
+    ("002156", 2024, "华安证券", "陈耀X",        8.19,  6.78),
+    ("300124", 2024, "华安证券", "张志X",       57.07, 42.85),
+    ("688012", 2024, "国信证券", "胡X",         20.51, 16.16),
+    ("002261", 2024, "民生证券", "吕X",          1.86, -1.00),
+    ("002463", 2025, "信达证券", "莫文X",       37.11, 38.22),
+    ("002371", 2025, "华安证券", "陈耀X",       77.12, 55.22),
+    ("002156", 2025, "华安证券", "陈耀X",       10.20, 12.19),
+    ("688012", 2025, "华安证券", "陈耀X",       24.76, 21.11),
+    ("601138", 2025, "信达证券", "莫文X",      345.20, 352.86),
+    ("300433", 2025, "信达证券", "莫文X",       52.51, 40.18),
+    ("688521", 2025, "信达证券", "莫文X",       -2.89, -5.28),
 ]
 
 _STOCK_NAME = {c: n for _, lst in STOCK_TRACK for c, n in lst}
 
 def _band(forecast, actual):
-    """三档判定：准 / 一般 / 离谱。用模糊正确，不用精确百分比。"""
+    """三档判定，按误差范围表述，避免评价性词汇。"""
     if actual is None or actual == 0:
         return ("无法判断", "#8e8e93")
-    # 盈亏方向反了，直接算离谱
     if (actual < 0 < forecast) or (actual > 0 > forecast):
-        return ("离谱", "#ff3b30")
+        return (">30%", "#ff3b30")
     e = forecast / actual - 1
     if abs(e) <= 0.10:
-        return ("准", "#34c759")
+        return ("≤10%", "#34c759")
     if abs(e) <= 0.30:
-        return ("一般", "#ff9500")
-    return ("离谱", "#ff3b30")
+        return ("10~30%", "#ff9500")
+    return (">30%", "#ff3b30")
 
 def build_score_html():
     """研报预测验证块：逐条对照 + 分析师准确度排行"""
@@ -1157,16 +1213,16 @@ def build_score_html():
     agg = {}
     for code, year, org, who, fc, ac in REPORT_SCORE:
         label, _ = _band(fc, ac)
-        a = agg.setdefault((who, org), {"准": 0, "一般": 0, "离谱": 0, "无法判断": 0, "n": 0})
+        a = agg.setdefault((who, org), {"≤10%": 0, "10~30%": 0, ">30%": 0, "无法判断": 0, "n": 0})
         a[label] += 1
         a["n"] += 1
-    rank = sorted(agg.items(), key=lambda kv: (-(kv[1]["准"] / kv[1]["n"]), kv[1]["离谱"]))
+    rank = sorted(agg.items(), key=lambda kv: (-(kv[1]["≤10%"] / kv[1]["n"]), kv[1][">30%"]))
 
     rank_html = ""
     for (who, org), a in rank:
-        good, n = a["准"], a["n"]
-        color = "#34c759" if good == n else ("#ff9500" if good > 0 or a["一般"] > 0 else "#ff3b30")
-        dots = "".join(["●"] * good + ["◐"] * a["一般"] + ["○"] * a["离谱"])
+        good, n = a["≤10%"], a["n"]
+        color = "#34c759" if good == n else ("#ff9500" if good > 0 or a["10~30%"] > 0 else "#ff3b30")
+        dots = "".join(["●"] * good + ["◐"] * a["10~30%"] + ["○"] * a[">30%"])
         rank_html += ("<div style='display:flex;align-items:center;padding:6px 0;"
                       "border-bottom:1px dashed #f2f2f7;font-size:12px;'>"
                       f"<div style='flex:1;color:#2a2a2a;'>{who} <span style='color:#8e8e93;font-size:10px;'>{org}</span></div>"
@@ -1175,10 +1231,10 @@ def build_score_html():
 
     return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;"
             "border:1px solid #e5e5ea;'>"
-            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>📏 研报预测准不准</div>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>📏 研报预测偏差</div>"
             "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;line-height:1.7;'>"
             "拿年报后（4–5月）的全年预测，对实际完成的归母净利<br>"
-            "档位：±10% 内「准」／10–30%「一般」／超 30%「离谱」</div>"
+            "档位：误差 ≤10%（绿）／10~30%（橙）／>30%（红）</div>"
             "<div style='display:flex;font-size:10px;color:#8e8e93;padding-bottom:5px;"
             "border-bottom:1px solid #e5e5ea;'>"
             "<div style='flex:1;'>个股</div><div style='width:88px;text-align:right;'>分析师</div>"
@@ -1191,23 +1247,23 @@ def build_score_html():
             "<div style='display:flex;font-size:10px;color:#8e8e93;padding-bottom:5px;"
             "border-bottom:1px solid #e5e5ea;'>"
             "<div style='flex:1;'>分析师</div><div style='width:80px;text-align:right;'>战绩</div>"
-            "<div style='width:50px;text-align:right;'>准/总</div></div>"
+            "<div style='width:50px;text-align:right;'>≤10%/总</div></div>"
             + rank_html +
             f"<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:10px;'>"
             f"已核验 {len(REPORT_SCORE)} 组 · 大机构有多个独立团队，按机构合并算会失真<br>"
-            f"● 准　◐ 一般　○ 离谱</div></div>")
+            f"● ≤10%　◐ 10~30%　○ >30%</div></div>")
 
 # ===== 第三方数据源地图（研报里真正值钱的部分）=====
 # (数据源, 提供什么, 出现在谁的报告里, 可信度)
 DATA_MAP = [
-    ("Marvell",        "定制 XPU 市场 CAGR 47%、XPU 附加组件 90%、云厂商 capex", "芯原·莫文宇", "高"),
+    ("Marvell",        "定制 XPU 市场 CAGR 47%、XPU 附加组件 90%、云厂商 capex", "芯原·莫文X", "高"),
     ("SEMI",           "全球晶圆厂设备（WFE）销售额", "北方华创·国金", "高"),
     ("Gartner",        "全球集成电路封测市场规模", "通富·华安", "高"),
     ("Yole Group",     "全球先进封装市场规模、晶圆级封装占比", "长电·万联", "高"),
     ("Prismark",       "AI 服务器/HPC 用 PCB 复合增长率", "沪电·信达", "高"),
     ("IDC",            "全球 AI 总投资规模与 CAGR", "长电·万联", "高"),
     ("芯思想研究院",    "全球委外封测营收、OSAT 市占率排名", "长电·万联", "中"),
-    ("中国经济信息社",  "全球半导体 IP 市场规模", "芯原·莫文宇", "中"),
+    ("中国经济信息社",  "全球半导体 IP 市场规模", "芯原·莫文X", "中"),
     ("Counterpoint",   "AI 芯片需求结构", "通富·华安", "中"),
     ("睿工业",         "中国工业自动化市场规模", "汇川·华安", "中"),
     ("NE 时代",        "新能源车电控/电驱市占率", "汇川·华安", "中"),
@@ -1239,23 +1295,35 @@ def build_datamap_html():
 
 # ===== 分析师绑定：谁盯哪只票，可信到什么程度 =====
 ANALYST_BIND = [
-    {"code": "002463", "name": "沪电股份", "who": "莫文宇", "org": "信达证券",
-     "rec": "2/2 准", "use": "预测直接用，误差约 −3%", "why": "PCB 是他主链"},
-    {"code": "601138", "name": "工业富联", "who": "莫文宇", "org": "信达证券",
-     "rec": "1/1 准", "use": "预测直接用，误差约 −2%", "why": "服务器代工，与 PCB 同链"},
-    {"code": "300433", "name": "蓝思科技", "who": "莫文宇", "org": "信达证券",
-     "rec": "1/1 离谱", "use": "只看数据，预测打七折", "why": "消费电子，非其主链"},
-    {"code": "688521", "name": "芯原股份", "who": "莫文宇", "org": "信达证券",
-     "rec": "1/1 离谱", "use": "只看数据，不信预测", "why": "亏损标的，估值靠故事"},
+    {"code": "002463", "name": "沪电股份", "who": "莫文X", "org": "信达证券",
+     "rec": "2/2 ≤10%", "use": "预测直接用，误差约 −3%", "why": "PCB 是他主链"},
+    {"code": "601138", "name": "工业富联", "who": "莫文X", "org": "信达证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 −2%", "why": "服务器代工，与 PCB 同链"},
+    {"code": "300433", "name": "蓝思科技", "who": "莫文X", "org": "信达证券",
+     "rec": "1/1 >30%", "use": "只看数据，预测打七折", "why": "消费电子，非其主链"},
+    {"code": "688521", "name": "芯原股份", "who": "莫文X", "org": "信达证券",
+     "rec": "1/1 >30%", "use": "只看数据，预测参考性低", "why": "亏损标的"},
+    {"code": "600584", "name": "长电科技", "who": "陈耀X", "org": "华安证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 +2%", "why": "封测是他主链"},
+    {"code": "688008", "name": "澜起科技", "who": "陈耀X", "org": "华安证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 +3%", "why": "芯片设计，与封测同链"},
+    {"code": "002156", "name": "通富微电", "who": "陈耀X", "org": "华安证券",
+     "rec": "2/2 10~30%", "use": "预测打七折", "why": "封测，偏差常在 10~30%"},
+    {"code": "688012", "name": "中微公司", "who": "周尔X", "org": "东吴证券",
+     "rec": "1/1 ≤10%", "use": "预测直接用，误差约 +4%", "why": "半导体设备是他主链"},
+    {"code": "002747", "name": "埃斯顿", "who": "周尔X", "org": "东吴证券",
+     "rec": "1/1 >30%", "use": "只看数据，预测参考性低", "why": "机器人非其主链"},
+    {"code": "300124", "name": "汇川技术", "who": "曾朵X", "org": "东吴证券",
+     "rec": "1/1 10~30%", "use": "预测打七折", "why": "工控主链，偏差约 17%"},
 ]
 
 def build_bind_html():
     if not ANALYST_BIND:
         return ""
-    ok = [b for b in ANALYST_BIND if "准" in b["rec"] and "离谱" not in b["rec"]]
+    ok = [b for b in ANALYST_BIND if "≤10%" in b["rec"]]
     rows = ""
     for b in ANALYST_BIND:
-        good = b["rec"].endswith("准") and "离谱" not in b["rec"]
+        good = "≤10%" in b["rec"]
         color = "#34c759" if good else "#ff9500"
         rows += ("<div style='padding:8px 0;border-bottom:1px dashed #f2f2f7;'>"
                  "<div style='display:flex;align-items:center;font-size:12px;'>"
@@ -1267,11 +1335,10 @@ def build_bind_html():
             "border:1px solid #e5e5ea;'>"
             "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🎯 跟踪绑定</div>"
             "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;line-height:1.7;'>"
-            f"准的 {len(ok)} 只：预测可直接用 · 其余的只用数据和产业链信息</div>"
+            f"误差≤10% 的 {len(ok)} 只：预测可直接用 · 其余的只用数据和产业链信息</div>"
             + rows +
             "<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:10px;'>"
-            "绑定规则：只有当他在自己的产业链框架内覆盖时，预测才可信<br>"
-            "离开主链（消费电子、亏损 ASIC），准确率立刻掉到 0</div></div>")
+            "绑定规则：分析师只在「主链」内偏差小，离开主链偏差显著放大</div></div>")
 
 def build_track_html():
     """第二张网页：板块 → 热门个股 → 业绩跟踪"""
@@ -1380,6 +1447,13 @@ def build_track_html():
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>公司业绩跟踪</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="公司业绩跟踪 · 全市场复盘面板">
+<meta property="og:description" content="按板块分组的公司业绩跟踪：单季业绩、同比环比、深度研报，每日自动更新">
+<meta property="og:image" content="https://wuwugene-design.github.io/Market_Dashboard/cover.png">
+<meta property="og:url" content="https://wuwugene-design.github.io/Market_Dashboard/track.html">
+<meta name="twitter:card" content="summary_large_image">
+<script async src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script>
 <style>
 body{{margin:0;padding:12px;background:#f2f2f7;font-family:-apple-system,'PingFang SC',sans-serif;}}
 .wrap{{max-width:520px;margin:0 auto;}}
@@ -1400,8 +1474,13 @@ a{{-webkit-tap-highlight-color:transparent;}}
 {bind_html}
 {datamap_html}
 {score_html}
-<div style="text-align:center;margin:14px 0 24px;">
+<div style="text-align:center;margin:14px 0 6px;">
 <a href="index.html" style="font-size:13px;color:#007aff;text-decoration:none;">← 返回主看板</a></div>
+<div id="stats_box" style="display:none;text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 24px;">
+<span id="busuanzi_container_site_pv" style="display:none;">总访问 <span id="busuanzi_value_site_pv"></span> 次</span>
+<span style="margin:0 8px;">·</span>
+<span id="busuanzi_container_site_uv" style="display:none;">访客 <span id="busuanzi_value_site_uv"></span> 人</span></div>
+<script>if(location.search.indexOf('stats=1')>=0){{var s=document.getElementById('stats_box');if(s)s.style.display='';}}</script>
 </div></body></html>"""
 
 def build_report():
@@ -1503,7 +1582,14 @@ def save_html(report_html):
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
     <meta http-equiv="refresh" content="300">
-    <title>全市场复盘面板</title>
+    <title>全市场复盘面板 · 半导体 ETF 阶梯策略</title>
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="全市场复盘面板 · 半导体 ETF 阶梯策略">
+    <meta property="og:description" content="核心宽基、半导体/机器人板块火候、ETF 阶梯参数体检、公司业绩跟踪，每日自动更新">
+    <meta property="og:image" content="https://wuwugene-design.github.io/Market_Dashboard/cover.png">
+    <meta property="og:url" content="https://wuwugene-design.github.io/Market_Dashboard/">
+    <meta name="twitter:card" content="summary_large_image">
+    <script async src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script>
     <style>body {{ margin: 0; background-color: #f2f2f7; }}</style>
 </head>
 <body>
@@ -1511,9 +1597,14 @@ def save_html(report_html):
 </body>
 </html>"""
 
-    nav = ("<div style='text-align:center;padding:6px 0 26px;'>"
+    nav = ("<div style='text-align:center;padding:6px 0 0;'>"
            "<a href='track.html' style='font-size:13px;color:#007aff;text-decoration:none;'>"
-           "\U0001F4C8 公司业绩跟踪 \u2192</a></div>")
+           "\U0001F4C8 公司业绩跟踪 \u2192</a></div>"
+           "<div id='stats_box' style='display:none;text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 26px;'>"
+           "<span id='busuanzi_container_site_pv' style='display:none;'>总访问 <span id='busuanzi_value_site_pv'></span> 次</span>"
+           "<span style='margin:0 8px;'>·</span>"
+           "<span id='busuanzi_container_site_uv' style='display:none;'>访客 <span id='busuanzi_value_site_uv'></span> 人</span></div>"
+           "<script>if(location.search.indexOf('stats=1')>=0){var s=document.getElementById('stats_box');if(s)s.style.display='';}</script>")
     full_html = full_html.replace("</body>", nav + "</body>")
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(full_html)
