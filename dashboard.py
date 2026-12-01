@@ -545,12 +545,12 @@ def build_stock_bt_card():
 
 # ===== 板块火候（本地跑用东财板块接口，云端可能被挡）=====
 SECTOR_FIRE = [
-    {"code": "BK1331", "name": "数字芯片设计", "grp": "半导体", "ai": 1, "profit": 0.88, "f27": 0.35},
-    {"code": "BK1329", "name": "集成电路制造", "grp": "半导体", "ai": 1, "profit": 0.85, "f27": 0.25},
-    {"code": "BK1328", "name": "集成电路封测", "grp": "半导体", "ai": 1, "profit": 0.77, "f27": 0.20},
-    {"code": "BK1326", "name": "半导体设备",   "grp": "半导体", "ai": 0, "profit": 0.73, "f27": 0.25},
-    {"code": "BK1325", "name": "半导体材料",   "grp": "半导体", "ai": 0, "profit": 1.00, "f27": 0.30},
-    {"code": "BK1237", "name": "自动化设备",   "grp": "机器人", "ai": 1, "profit": 0.09, "f27": 0.10},
+    {"code": "BK1331", "name": "数字芯片设计", "grp": "半导体", "ai": 1, "profit": 0.88, "f27": 0.71},
+    {"code": "BK1329", "name": "集成电路制造", "grp": "半导体", "ai": 1, "profit": 0.85, "f27": 0.30},
+    {"code": "BK1328", "name": "集成电路封测", "grp": "半导体", "ai": 1, "profit": 0.77, "f27": 0.21},
+    {"code": "BK1326", "name": "半导体设备",   "grp": "半导体", "ai": 0, "profit": 0.73, "f27": 0.33},
+    {"code": "BK1325", "name": "半导体材料",   "grp": "半导体", "ai": 0, "profit": 1.00, "f27": 0.34},
+    {"code": "BK1237", "name": "自动化设备",   "grp": "机器人", "ai": 1, "profit": 0.09, "f27": 0.26},
     {"code": "BK0995", "name": "华为昇腾",     "grp": "国产算力", "ai": 1, "profit": None, "f27": None},
 ]
 
@@ -887,6 +887,17 @@ def build_sector_card():
             if it["profit"] is not None and it["profit"] <= 0:
                 db_tag += " ⚠️"
             db_html = f"<span style='color:{c_db};font-weight:700;'>双击潜力 {it['db']:.0f}分 {db_tag}</span>"
+        f27_html = ""
+        if it["f27"] is not None:
+            if it["f27"] >= 0.5:
+                c_f, f_tag = "#34c759", "2027高增"
+            elif it["f27"] >= 0.2:
+                c_f, f_tag = "#ff9500", "2027中增"
+            elif it["f27"] >= 0:
+                c_f, f_tag = "#8e8e93", "2027低增"
+            else:
+                c_f, f_tag = "#ff3b30", "2027下滑"
+            f27_html = f"<span style='color:{c_f};'>· {f_tag}</span>"
         body += (
             "<div style='border-bottom:1px dashed #f2f2f7;padding:9px 0 8px;'>"
             "<div style='display:flex;align-items:center;'>"
@@ -899,7 +910,7 @@ def build_sector_card():
             + "</div>"
             f"<div style='font-size:9px;color:#8e8e93;margin-top:4px;'>"
             f"单季净利 {seq}亿　缩量{it['vol']*100:.0f}%　距峰{it['d_peak']*100:.0f}%　"
-            f"年初{it['d_year']*100:+.0f}%　{db_html}</div>"
+            f"年初{it['d_year']*100:+.0f}%　{db_html}{f27_html}</div>"
             "</div>")
 
     semi_rows = cache_rows.get("BK1036") or _board_monthly("BK1036") or cache_rows.get("BK1329")
@@ -930,7 +941,7 @@ def build_sector_card():
             "缩量≤30% / 年初≤0 / 估值压缩≤−55% 计入达标<br>"
             "<b>双击潜力</b>＝估值压缩深度（超跌）×盈利抬升：压缩越深＋盈利越涨分越高；盈利下滑打折并标⚠️（防戴维斯双杀陷阱）<br>"
             "profit＝2026 三季报实际增速（东财业绩报表，代表股合成）；"
-            "f27＝<b>假设值，不是券商一致预期</b></div></div>")
+            "f27＝2027 预期增速（同花顺一致预期，按机构覆盖数加权；机构越多越可信，暴增股分歧大易滞后低估）</div></div>")
 
 def build_macro_mapping_card(quotes, sector_etfs):
     m = MACRO_DATA
@@ -1293,6 +1304,18 @@ ANALYST_BIND = [
      "rec": "1/1 离谱", "use": "只看数据，预测打七折", "why": "消费电子，非其主链"},
     {"code": "688521", "name": "芯原股份", "who": "莫文宇", "org": "信达证券",
      "rec": "1/1 离谱", "use": "只看数据，不信预测", "why": "亏损标的，估值靠故事"},
+    {"code": "600584", "name": "长电科技", "who": "陈耀波", "org": "华安证券",
+     "rec": "1/1 准", "use": "预测直接用，误差约 +2%", "why": "封测是他主链"},
+    {"code": "688008", "name": "澜起科技", "who": "陈耀波", "org": "华安证券",
+     "rec": "1/1 准", "use": "预测直接用，误差约 +3%", "why": "芯片设计，与封测同链"},
+    {"code": "002156", "name": "通富微电", "who": "陈耀波", "org": "华安证券",
+     "rec": "2/2 一般", "use": "预测打七折", "why": "封测，但持续高估 16~21%"},
+    {"code": "688012", "name": "中微公司", "who": "周尔双", "org": "东吴证券",
+     "rec": "1/1 准", "use": "预测直接用，误差约 +4%", "why": "半导体设备是他主链"},
+    {"code": "002747", "name": "埃斯顿", "who": "周尔双", "org": "东吴证券",
+     "rec": "1/1 离谱", "use": "只看数据，不信预测", "why": "机器人非其主链，预测盈利实际巨亏"},
+    {"code": "300124", "name": "汇川技术", "who": "曾朵红", "org": "东吴证券",
+     "rec": "1/1 一般", "use": "预测打七折", "why": "工控主链，但高估 17%"},
 ]
 
 def build_bind_html():
@@ -1316,8 +1339,8 @@ def build_bind_html():
             f"准的 {len(ok)} 只：预测可直接用 · 其余的只用数据和产业链信息</div>"
             + rows +
             "<div style='font-size:10px;color:#8e8e93;line-height:1.8;margin-top:10px;'>"
-            "绑定规则：只有当他在自己的产业链框架内覆盖时，预测才可信<br>"
-            "离开主链（消费电子、亏损 ASIC），准确率立刻掉到 0</div></div>")
+            "绑定规则：分析师只在「主链」内可信，离开主链准确率立刻掉到 0<br>"
+            "例：陈耀波封测准、设备离谱；周尔双设备准、机器人离谱</div></div>")
 
 def build_track_html():
     """第二张网页：板块 → 热门个股 → 业绩跟踪"""
@@ -1455,10 +1478,11 @@ a{{-webkit-tap-highlight-color:transparent;}}
 {score_html}
 <div style="text-align:center;margin:14px 0 6px;">
 <a href="index.html" style="font-size:13px;color:#007aff;text-decoration:none;">← 返回主看板</a></div>
-<div style="text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 24px;">
-<span id="busuanzi_container_site_pv">总访问 <span id="busuanzi_value_site_pv"></span> 次</span>
+<div id="stats_box" style="display:none;text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 24px;">
+<span id="busuanzi_container_site_pv" style="display:none;">总访问 <span id="busuanzi_value_site_pv"></span> 次</span>
 <span style="margin:0 8px;">·</span>
-<span id="busuanzi_container_site_uv">访客 <span id="busuanzi_value_site_uv"></span> 人</span></div>
+<span id="busuanzi_container_site_uv" style="display:none;">访客 <span id="busuanzi_value_site_uv"></span> 人</span></div>
+<script>if(location.search.indexOf('stats=1')>=0){{var s=document.getElementById('stats_box');if(s)s.style.display='';}}</script>
 </div></body></html>"""
 
 def build_report():
@@ -1578,10 +1602,11 @@ def save_html(report_html):
     nav = ("<div style='text-align:center;padding:6px 0 0;'>"
            "<a href='track.html' style='font-size:13px;color:#007aff;text-decoration:none;'>"
            "\U0001F4C8 公司业绩跟踪 \u2192</a></div>"
-           "<div style='text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 26px;'>"
-           "<span id='busuanzi_container_site_pv'>总访问 <span id='busuanzi_value_site_pv'></span> 次</span>"
+           "<div id='stats_box' style='display:none;text-align:center;font-size:11px;color:#b0b0b5;padding:2px 0 26px;'>"
+           "<span id='busuanzi_container_site_pv' style='display:none;'>总访问 <span id='busuanzi_value_site_pv'></span> 次</span>"
            "<span style='margin:0 8px;'>·</span>"
-           "<span id='busuanzi_container_site_uv'>访客 <span id='busuanzi_value_site_uv'></span> 人</span></div>")
+           "<span id='busuanzi_container_site_uv' style='display:none;'>访客 <span id='busuanzi_value_site_uv'></span> 人</span></div>"
+           "<script>if(location.search.indexOf('stats=1')>=0){var s=document.getElementById('stats_box');if(s)s.style.display='';}</script>")
     full_html = full_html.replace("</body>", nav + "</body>")
     with open("index.html", "w", encoding="utf-8") as f:
         f.write(full_html)
