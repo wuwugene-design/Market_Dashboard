@@ -1483,6 +1483,110 @@ a{{-webkit-tap-highlight-color:transparent;}}
 <script>if(location.search.indexOf('stats=1')>=0){{var s=document.getElementById('stats_box');if(s)s.style.display='';}}</script>
 </div></body></html>"""
 
+# ===== 周期位置卡片：各细分盈利在加速/减速/过峰/转负哪个期 =====
+CYCLE_STOCKS = [
+    ("封测", "长电科技", "600584"),
+    ("设备", "北方华创", "002371"),
+    ("数字芯片", "海光信息", "688041"),
+    ("存储·消费", "兆易创新", "603986"),
+]
+
+def _cycle_phase(yoy_prev, yoy, qoq):
+    if yoy is None:
+        return ("—", "#8e8e93")
+    if yoy < 0:
+        return ("转负", "#ff3b30")
+    if qoq is not None and qoq < -0.05:
+        return ("过峰", "#ff9500")
+    if qoq is not None and qoq > 0.05:
+        return ("加速", "#34c759")
+    return ("减速", "#ff9500")
+
+def build_cycle_card():
+    rows = ""
+    for grp, name, code in CYCLE_STOCKS:
+        cum = []
+        for p in _PERIODS:
+            t = _fin_table(p)
+            row = t.get(code) if t else None
+            cum.append(row[0] / 1e8 if row else None)
+        if len(cum) < 6 or any(v is None for v in cum[-5:]):
+            continue
+        single = []
+        for i, v in enumerate(cum):
+            single.append(v if i == 0 else (v - cum[i-1] if cum[i-1] is not None else None))
+        i = len(single) - 1
+        yoy = single[i] / single[i-4] - 1 if single[i-4] else None
+        qoq = single[i] / single[i-1] - 1 if single[i-1] else None
+        yoy_prev = single[i-1] / single[i-5] - 1 if single[i-5] else None
+        phase, c_ph = _cycle_phase(yoy_prev, yoy, qoq)
+        yt = "%+.0f%%" % (yoy*100) if yoy is not None else "—"
+        qt = "%+.0f%%" % (qoq*100) if qoq is not None else "—"
+        rows += ("<div style='display:flex;align-items:center;padding:7px 0;border-bottom:1px dashed #f2f2f7;font-size:13px;'>"
+                 f"<div style='flex:1;color:#2a2a2a;'><b>{name}</b> <span style='color:#8e8e93;font-size:11px;'>{grp}</span></div>"
+                 f"<div style='width:70px;text-align:right;color:#8e8e93;'>单季同比 <b style='color:#2a2a2a;'>{yt}</b></div>"
+                 f"<div style='width:70px;text-align:right;color:#8e8e93;'>环比 <b style='color:#2a2a2a;'>{qt}</b></div>"
+                 f"<div style='width:52px;text-align:right;font-weight:700;color:{c_ph};'>{phase}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🔄 周期位置（盈利）</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
+            "单季同比（滞后）＋环比（领先）；环比先掉头＝过峰信号，同比转负＝底部信号</div>"
+            "<div style='display:flex;font-size:10px;color:#8e8e93;padding-bottom:5px;border-bottom:1px solid #e5e5ea;'>"
+            "<div style='flex:1;'>细分</div><div style='width:70px;text-align:right;'>盈利增速</div>"
+            "<div style='width:70px;text-align:right;'>方向</div><div style='width:52px;text-align:right;'>阶段</div></div>"
+            + rows + "</div>")
+
+# ===== 需求两条线卡片：AI/服务器 vs 消费类（现货价＝需求领先信号） =====
+DEMAND_LINES = [
+    {"name": "AI/服务器", "price": "GPU租金", "chg": "跌40%", "status": "开始过峰", "c": "#ff9500",
+     "ev": "英伟达+103%·云capex+75%至$730亿，但11/19出口管制后租金松动"},
+    {"name": "消费类", "price": "NAND现货", "chg": "跌20%", "status": "已过峰", "c": "#ff3b30",
+     "ev": "手机承受不起涨价，现货先跌，合约价23个月首跌"},
+]
+
+def build_demand_card():
+    rows = ""
+    for d in DEMAND_LINES:
+        rows += ("<div style='padding:8px 0;border-bottom:1px dashed #f2f2f7;'>"
+                 f"<div style='font-size:13px;color:#2a2a2a;'><b>{d['name']}</b> "
+                 f"<span style='color:{d['c']};font-weight:700;'>{d['status']}</span> "
+                 f"<span style='color:#8e8e93;font-size:11px;'>（{d['price']} {d['chg']}）</span></div>"
+                 f"<div style='font-size:10px;color:#8e8e93;margin-top:2px;'>{d['ev']}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🧭 需求两条线（AI vs 消费）</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
+            "现货价＝需求领先信号（先于盈利变化）；GPU租金对应AI需求、NAND现货对应消费需求</div>"
+            + rows + "</div>")
+
+# ===== 产能周期卡片：产能爬坡时间表 + 供给弹性分化 =====
+CAPACITY_RAMP = [
+    ("美光", "Idaho ID1+铜锣", "2027年中"),
+    ("SK海力士", "龙仁Y1", "2027下半年"),
+    ("台积电", "亚利桑那N3", "2027Q3"),
+    ("长江存储", "武汉三厂", "2027爬坡"),
+    ("长鑫存储", "DRAM扩产", "2027年42万片"),
+]
+
+def build_capacity_card():
+    rows = ""
+    for v, p, t in CAPACITY_RAMP:
+        rows += ("<div style='display:flex;align-items:center;padding:5px 0;border-bottom:1px dashed #f2f2f7;font-size:12px;'>"
+                 f"<div style='flex:1;color:#2a2a2a;'><b>{v}</b> <span style='color:#8e8e93;font-size:10px;'>{p}</span></div>"
+                 f"<div style='color:#ff9500;font-weight:600;'>{t}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🏭 产能周期（慢变量）</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 8px;'>"
+            "2027 是产能集中释放年；买点（盈利转负）≈ 2027-2028，股价提前约半年见底</div>"
+            "<div style='font-size:10px;color:#8e8e93;padding-bottom:4px;border-bottom:1px solid #e5e5ea;'>"
+            "分厂商投产时间表</div>"
+            + rows +
+            "<div style='font-size:10px;color:#8e8e93;margin-top:8px;line-height:1.6;'>"
+            "供给弹性：<b>DRAM低</b>（HBM占用+建厂慢）→过峰晚 ｜ <b>NAND高</b>（层数迁移）→过峰早（已过峰）</div>"
+            "</div>")
+
+def section(title):
+    return f"<div style='font-size:13px;font-weight:700;color:#1a1a1a;margin:22px 0 6px;padding-left:10px;border-left:4px solid #ff9500;letter-spacing:1px;'>{title}</div>"
+
 def build_report():
     html_lines = []
     all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()] + list(US_AI_CODES.values())
@@ -1497,6 +1601,7 @@ def build_report():
     card_style = "background-color: #ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;"
     title_style = "font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;"
 
+    html_lines.append(section("📈 今日市场"))
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>📊 核心宽基表现</div>")
     broad_names = ["上证指数", "深证成指", "沪深300", "全A指数", "科创50", "创业板指", "创业板50", "创业板300"]
     for name in broad_names:
@@ -1547,15 +1652,21 @@ def build_report():
     hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
     html_lines.append(build_hot_sector_card(hs300_change))
 
+    html_lines.append(section("🧭 周期-盈利-需求"))
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位（含今年以来PE变动）</div>")
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
 
     html_lines.append(build_sector_card())
+    html_lines.append(build_cycle_card())
+    html_lines.append(build_demand_card())
+    html_lines.append(build_capacity_card())
+    html_lines.append(section("🎚️ 策略回测"))
     html_lines.append(build_strategy_card(dj_vals))
     html_lines.append(build_param_audit_card())
     html_lines.append(build_stock_bt_card())
 
+    html_lines.append(section("🔍 个股与宏观"))
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🏢 个股估值明细</div>")
     for name, info in STOCKS.items():
         pe = quotes.get(info["code"], {}).get("pe", "NA")
