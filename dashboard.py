@@ -1558,6 +1558,32 @@ def build_demand_card():
             "现货价＝需求领先信号（先于盈利变化）；GPU租金对应AI需求、NAND现货对应消费需求</div>"
             + rows + "</div>")
 
+# ===== 产能周期卡片：产能爬坡时间表 + 供给弹性分化 =====
+CAPACITY_RAMP = [
+    ("美光", "Idaho ID1+铜锣", "2027年中"),
+    ("SK海力士", "龙仁Y1", "2027下半年"),
+    ("台积电", "亚利桑那N3", "2027Q3"),
+    ("长江存储", "武汉三厂", "2027爬坡"),
+    ("长鑫存储", "DRAM扩产", "2027年42万片"),
+]
+
+def build_capacity_card():
+    rows = ""
+    for v, p, t in CAPACITY_RAMP:
+        rows += ("<div style='display:flex;align-items:center;padding:5px 0;border-bottom:1px dashed #f2f2f7;font-size:12px;'>"
+                 f"<div style='flex:1;color:#2a2a2a;'><b>{v}</b> <span style='color:#8e8e93;font-size:10px;'>{p}</span></div>"
+                 f"<div style='color:#ff9500;font-weight:600;'>{t}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🏭 产能周期（慢变量）</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 8px;'>"
+            "2027 是产能集中释放年；买点（盈利转负）≈ 2027-2028，股价提前约半年见底</div>"
+            "<div style='font-size:10px;color:#8e8e93;padding-bottom:4px;border-bottom:1px solid #e5e5ea;'>"
+            "分厂商投产时间表</div>"
+            + rows +
+            "<div style='font-size:10px;color:#8e8e93;margin-top:8px;line-height:1.6;'>"
+            "供给弹性：<b>DRAM低</b>（HBM占用+建厂慢）→过峰晚 ｜ <b>NAND高</b>（层数迁移）→过峰早（已过峰）</div>"
+            "</div>")
+
 def build_report():
     html_lines = []
     all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()] + list(US_AI_CODES.values())
@@ -1629,6 +1655,7 @@ def build_report():
     html_lines.append(build_sector_card())
     html_lines.append(build_cycle_card())
     html_lines.append(build_demand_card())
+    html_lines.append(build_capacity_card())
     html_lines.append(build_strategy_card(dj_vals))
     html_lines.append(build_param_audit_card())
     html_lines.append(build_stock_bt_card())
