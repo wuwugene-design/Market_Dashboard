@@ -1536,12 +1536,12 @@ def build_cycle_card():
             "<div style='width:70px;text-align:right;'>方向</div><div style='width:52px;text-align:right;'>阶段</div></div>"
             + rows + "</div>")
 
-# ===== 需求两条线卡片：AI/服务器 vs 消费类 =====
+# ===== 需求两条线卡片：AI/服务器 vs 消费类（现货价＝需求领先信号） =====
 DEMAND_LINES = [
-    {"name": "AI/服务器", "status": "强劲加速", "c": "#ff3b30",
-     "ev": "英伟达+103% · 云capex+75%至$730亿 · 2027全球$1.4万亿"},
-    {"name": "消费类", "status": "疲软", "c": "#34c759",
-     "ev": "NAND现货跌20% · 手机承受不起涨价"},
+    {"name": "AI/服务器", "price": "GPU租金", "chg": "跌40%", "status": "开始过峰", "c": "#ff9500",
+     "ev": "英伟达+103%·云capex+75%至$730亿，但11/19出口管制后租金松动"},
+    {"name": "消费类", "price": "NAND现货", "chg": "跌20%", "status": "已过峰", "c": "#ff3b30",
+     "ev": "手机承受不起涨价，现货先跌，合约价23个月首跌"},
 ]
 
 def build_demand_card():
@@ -1549,12 +1549,13 @@ def build_demand_card():
     for d in DEMAND_LINES:
         rows += ("<div style='padding:8px 0;border-bottom:1px dashed #f2f2f7;'>"
                  f"<div style='font-size:13px;color:#2a2a2a;'><b>{d['name']}</b> "
-                 f"<span style='color:{d['c']};font-weight:700;'>{d['status']}</span></div>"
+                 f"<span style='color:{d['c']};font-weight:700;'>{d['status']}</span> "
+                 f"<span style='color:#8e8e93;font-size:11px;'>（{d['price']} {d['chg']}）</span></div>"
                  f"<div style='font-size:10px;color:#8e8e93;margin-top:2px;'>{d['ev']}</div></div>")
     return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
             "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🧭 需求两条线（AI vs 消费）</div>"
             "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
-            "半导体分化：AI/服务器供不应求，消费类需求先崩（参考 2028 capex 增速或放缓，但太远，仅作背景）</div>"
+            "现货价＝需求领先信号（先于盈利变化）；GPU租金对应AI需求、NAND现货对应消费需求</div>"
             + rows + "</div>")
 
 def build_report():
