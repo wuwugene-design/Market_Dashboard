@@ -1584,6 +1584,9 @@ def build_capacity_card():
             "供给弹性：<b>DRAM低</b>（HBM占用+建厂慢）→过峰晚 ｜ <b>NAND高</b>（层数迁移）→过峰早（已过峰）</div>"
             "</div>")
 
+def section(title):
+    return f"<div style='font-size:13px;font-weight:700;color:#1a1a1a;margin:22px 0 6px;padding-left:10px;border-left:4px solid #ff9500;letter-spacing:1px;'>{title}</div>"
+
 def build_report():
     html_lines = []
     all_codes = list(INDEX_SPOT_MAP.values()) + [info["code"] for info in STOCKS.values()] + [s["code"] for s in SECTOR_ETFS.values()] + list(US_AI_CODES.values())
@@ -1598,6 +1601,7 @@ def build_report():
     card_style = "background-color: #ffffff; border-radius: 12px; padding: 16px; margin-bottom: 12px; border: 1px solid #e5e5ea;"
     title_style = "font-size: 15px; font-weight: 600; color: #1a1a1a; margin-bottom: 12px;"
 
+    html_lines.append(section("📈 今日市场"))
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>📊 核心宽基表现</div>")
     broad_names = ["上证指数", "深证成指", "沪深300", "全A指数", "科创50", "创业板指", "创业板50", "创业板300"]
     for name in broad_names:
@@ -1648,6 +1652,7 @@ def build_report():
     hs300_change = quotes.get("sh000300", {}).get("change", 0.0)
     html_lines.append(build_hot_sector_card(hs300_change))
 
+    html_lines.append(section("🧭 周期-盈利-需求"))
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>💰 核心估值分位（含今年以来PE变动）</div>")
     for name in broad_names: html_lines.append(get_valuation_html(name, dj_vals))
     html_lines.append("</div>")
@@ -1656,10 +1661,12 @@ def build_report():
     html_lines.append(build_cycle_card())
     html_lines.append(build_demand_card())
     html_lines.append(build_capacity_card())
+    html_lines.append(section("🎚️ 策略回测"))
     html_lines.append(build_strategy_card(dj_vals))
     html_lines.append(build_param_audit_card())
     html_lines.append(build_stock_bt_card())
 
+    html_lines.append(section("🔍 个股与宏观"))
     html_lines.append(f"<div style='{card_style}'><div style='{title_style}'>🏢 个股估值明细</div>")
     for name, info in STOCKS.items():
         pe = quotes.get(info["code"], {}).get("pe", "NA")
