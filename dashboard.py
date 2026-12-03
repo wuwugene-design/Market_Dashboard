@@ -1597,7 +1597,8 @@ def _fetch_macro():
     """自动抓取宏观数据：国债/利差/汇率/金价（美联储手动）"""
     items = []
     try:
-        df = ak.bond_zh_us_yield_em(start_date=datetime.now().strftime("%Y%m%d"))
+        start = (datetime.now() - timedelta(days=7)).strftime("%Y%m%d")
+        df = ak.bond_zh_us_yield_em(start_date=start)
         if len(df):
             r = df.iloc[-1]
             cn10 = float(r["中国国债收益率10年"]); us10 = float(r["美国国债收益率10年"])
