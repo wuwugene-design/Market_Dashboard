@@ -1584,6 +1584,31 @@ def build_capacity_card():
             "供给弹性：<b>DRAM低</b>（HBM占用+建厂慢）→过峰晚 ｜ <b>NAND高</b>（层数迁移）→过峰早（已过峰）</div>"
             "</div>")
 
+# ===== 宏观温度计卡片：国债/金价/美加息/利差/人民币 =====
+MACRO_THERMOMETER = [
+    {"name": "中国10年国债", "value": "1.55%", "note": "历史新低", "c": "#34c759"},
+    {"name": "金价", "value": "4800美元", "note": "历史新高", "c": "#ff3b30"},
+    {"name": "美联储", "value": "12月加息25bp", "note": "终端4.625%", "c": "#ff3b30"},
+    {"name": "中美利差", "value": "倒挂350bp", "note": "近纪录361bp", "c": "#ff9500"},
+    {"name": "人民币", "value": "升值4.7%", "note": "贸易顺差撑住", "c": "#34c759"},
+]
+
+def build_macro_thermometer_card():
+    rows = ""
+    for d in MACRO_THERMOMETER:
+        rows += ("<div style='display:flex;align-items:center;padding:6px 0;border-bottom:1px dashed #f2f2f7;font-size:13px;'>"
+                 f"<div style='flex:1;color:#2a2a2a;'>{d['name']}</div>"
+                 f"<div style='font-weight:700;color:{d['c']};'>{d['value']}</div>"
+                 f"<div style='width:90px;text-align:right;color:#8e8e93;font-size:10px;'>{d['note']}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🌡️ 宏观温度计</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
+            "国债/金价/美加息/利差/汇率，五个宏观温度计一起看</div>"
+            + rows +
+            "<div style='font-size:10px;color:#8e8e93;margin-top:8px;line-height:1.6;'>"
+            "利差倒挂350bp＝外流压力，但人民币靠贸易顺差升值＝缓冲；合起来是「资金偏紧＋风险偏好低」的宏观底色</div>"
+            "</div>")
+
 def section(title):
     return f"<div style='font-size:13px;font-weight:700;color:#1a1a1a;margin:22px 0 6px;padding-left:10px;border-left:4px solid #ff9500;letter-spacing:1px;'>{title}</div>"
 
@@ -1677,6 +1702,7 @@ def build_report():
         html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：PE <b>{pe}</b>，历史分位 <b>{hist_pct}</b></div>")
     html_lines.append("</div>")
 
+    html_lines.append(build_macro_thermometer_card())
     html_lines.append(build_macro_mapping_card(quotes, SECTOR_ETFS))
 
     html_lines.append("<div style='font-size: 11px; color: #666666; text-align: center; margin-top: 10px;'>风险提示：数据为复盘口径，不构成投资建议。投资需谨慎。</div>")
