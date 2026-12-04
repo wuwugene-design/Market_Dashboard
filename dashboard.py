@@ -1584,6 +1584,64 @@ def build_capacity_card():
             "供给弹性：<b>DRAM低</b>（HBM占用+建厂慢）→过峰晚 ｜ <b>NAND高</b>（层数迁移）→过峰早（已过峰）</div>"
             "</div>")
 
+# ===== 宏观温度计卡片：国债/金价/美加息/利差/人民币 =====
+MACRO_THERMOMETER = [
+    {"name": "中国10年国债", "value": "1.55%", "note": "历史新低", "c": "#34c759"},
+    {"name": "金价", "value": "4800美元", "note": "历史新高", "c": "#ff3b30"},
+    {"name": "美联储", "value": "12月加息25bp", "note": "终端4.625%", "c": "#ff3b30"},
+    {"name": "中美利差", "value": "倒挂350bp", "note": "近纪录361bp", "c": "#ff9500"},
+    {"name": "人民币", "value": "升值4.7%", "note": "贸易顺差撑住", "c": "#34c759"},
+]
+
+def _fetch_macro():
+    """自动抓取宏观数据：国债/利差/汇率/金价（美联储手动）"""
+    items = []
+    try:
+        start = (datetime.now() - timedelta(days=7)).strftime("%Y%m%d")
+        df = ak.bond_zh_us_yield_em(start_date=start)
+        if len(df):
+            r = df.iloc[-1]
+            cn10 = float(r["中国国债收益率10年"]); us10 = float(r["美国国债收益率10年"])
+            sp = (cn10 - us10) * 100
+            items.append({"name": "中国10年国债", "value": "%.2f%%" % cn10, "note": "历史新低", "c": "#34c759"})
+            items.append({"name": "中美利差", "value": "倒挂%.0fbp" % abs(sp), "note": "美债%.2f%%" % us10, "c": "#ff9500"})
+    except Exception:
+        pass
+    try:
+        df = ak.fx_spot_quote()
+        row = df[df["货币对"] == "USD/CNY"]
+        if len(row):
+            items.append({"name": "人民币", "value": "%.2f" % float(row.iloc[0]["买报价"]), "note": "USD/CNY", "c": "#34c759"})
+    except Exception:
+        pass
+    try:
+        df = ak.spot_hist_sge(symbol="Au99.99")
+        if len(df):
+            items.append({"name": "金价(上金所)", "value": "%.0f元/克" % float(df.iloc[-1]["close"]), "note": "Au99.99", "c": "#ff3b30"})
+    except Exception:
+        pass
+    items.append({"name": "美联储", "value": "12月加息25bp", "note": "终端4.625%", "c": "#ff3b30"})
+    return items
+
+def build_macro_thermometer_card():
+    items = _fetch_macro()
+    if len(items) < 3:
+        items = MACRO_THERMOMETER  # 抓取失败，静态兜底
+    rows = ""
+    for d in items:
+        rows += ("<div style='display:flex;align-items:center;padding:6px 0;border-bottom:1px dashed #f2f2f7;font-size:13px;'>"
+                 f"<div style='flex:1;color:#2a2a2a;'>{d['name']}</div>"
+                 f"<div style='font-weight:700;color:{d['c']};'>{d['value']}</div>"
+                 f"<div style='width:90px;text-align:right;color:#8e8e93;font-size:10px;'>{d['note']}</div></div>")
+    return ("<div style='background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;border:1px solid #e5e5ea;'>"
+            "<div style='font-size:15px;font-weight:600;color:#1a1a1a;'>🌡️ 宏观温度计</div>"
+            "<div style='font-size:11px;color:#8e8e93;margin:4px 0 10px;'>"
+            "国债/金价/美加息/利差/汇率，五个宏观温度计一起看（自动抓取，美联储手动）</div>"
+            + rows +
+            "<div style='font-size:10px;color:#8e8e93;margin-top:8px;line-height:1.6;'>"
+            "利差倒挂＝外流压力，但人民币靠贸易顺差＝缓冲；合起来是「资金偏紧＋风险偏好低」的宏观底色</div>"
+            "</div>")
+
 def section(title):
     return f"<div style='font-size:13px;font-weight:700;color:#1a1a1a;margin:22px 0 6px;padding-left:10px;border-left:4px solid #ff9500;letter-spacing:1px;'>{title}</div>"
 
@@ -1677,6 +1735,7 @@ def build_report():
         html_lines.append(f"<div style='font-size:14px; line-height:1.8; padding:4px 0; color:#2a2a2a;'>{name}：PE <b>{pe}</b>，历史分位 <b>{hist_pct}</b></div>")
     html_lines.append("</div>")
 
+    html_lines.append(build_macro_thermometer_card())
     html_lines.append(build_macro_mapping_card(quotes, SECTOR_ETFS))
 
     html_lines.append("<div style='font-size: 11px; color: #666666; text-align: center; margin-top: 10px;'>风险提示：数据为复盘口径，不构成投资建议。投资需谨慎。</div>")
