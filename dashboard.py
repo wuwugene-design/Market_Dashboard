@@ -57,8 +57,8 @@ US_AI_CODES = {
 }
 
 MACRO_DATA = {
-    "cme_hike_prob": "97.2%", "cme_date": "2026-11-26",
-    "fed_median_rate": "3.8%", "fed_pce": "3.3%",
+    "cme_hike_prob": "已落地25bp", "cme_date": "2026-12-10",
+    "fed_median_rate": "4.6%", "fed_pce": "3.3%",
     "lpr_1y": "3.0%", "lpr_5y": "3.5%", "lpr_months": "12"
 }
 
@@ -950,10 +950,9 @@ def build_macro_mapping_card(quotes, sector_etfs):
 
     html += (
         f"<div style='font-size:13px; line-height:1.9; color:#2a2a2a; padding:6px 0; border-bottom:1px dashed #f2f2f7;'>"
-        f"🇺🇸 <b>美联储：加息定价已近乎充分</b>"
-        f"<span style='color:#666; font-size:11px;'>（CME FedWatch，{m['cme_date']}）</span><br>"
-        f"<span style='color:#666; font-size:12px;'>12月加息概率 <b style='color:#ff3b30;'>{m['cme_hike_prob']}</b> ｜ "
-        f"点阵图年底利率中值 {m['fed_median_rate']} ｜ 核心PCE预测 {m['fed_pce']}</span></div>"
+        f"🇺🇸 <b>美联储：12月加息25bp落地（年内第二次）</b>"
+        f"<span style='color:#666; font-size:11px;'>（{m['cme_date']}）</span><br>"
+        f"<span style='color:#666; font-size:12px;'>明年预期 +2~3次 ｜ 点阵图2027年底中值 <b style='color:#ff3b30;'>{m['fed_median_rate']}</b> ｜ 核心PCE {m['fed_pce']}</span></div>"
     )
 
     html += (
@@ -1588,7 +1587,7 @@ def build_capacity_card():
 MACRO_THERMOMETER = [
     {"name": "中国10年国债", "value": "1.55%", "note": "历史新低", "c": "#34c759"},
     {"name": "金价", "value": "4800美元", "note": "历史新高", "c": "#ff3b30"},
-    {"name": "美联储", "value": "12月加息25bp", "note": "终端4.625%", "c": "#ff3b30"},
+    {"name": "美联储", "value": "已加息至4.00-4.25%", "note": "2027预期+2~3次", "c": "#ff3b30"},
     {"name": "中美利差", "value": "倒挂350bp", "note": "近纪录361bp", "c": "#ff9500"},
     {"name": "人民币", "value": "升值4.7%", "note": "贸易顺差撑住", "c": "#34c759"},
 ]
@@ -1620,7 +1619,7 @@ def _fetch_macro():
             items.append({"name": "金价(上金所)", "value": "%.0f元/克" % float(df.iloc[-1]["close"]), "note": "Au99.99", "c": "#ff3b30"})
     except Exception:
         pass
-    items.append({"name": "美联储", "value": "12月加息25bp", "note": "终端4.625%", "c": "#ff3b30"})
+    items.append({"name": "美联储", "value": "已加息至4.00-4.25%", "note": "2027预期+2~3次", "c": "#ff3b30"})
     return items
 
 def build_macro_thermometer_card():
